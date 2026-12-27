@@ -209,18 +209,33 @@ QString mtextPlain(const QString &s) {
 
 // ---------------------------------------------------------------- geometry
 
-// The arbitrary axis algorithm: an entity's own axes (OCS) for its extrusion
-// direction, as a transform onto the plan (its points' z dropped, at `elevation`).
-QTransform ocs(const QVector3D &normal, double elevation = 0) {
-    const QVector3D n = normal.normalized();
-    if (n.isNull() || (std::abs(n.x()) < 1e-9 && std::abs(n.y()) < 1e-9 && n.z() > 0))
-        return {};
-    const QVector3D ax = (std::abs(n.x()) < 1.0 / 64 && std::abs(n.y()) < 1.0 / 64 ? QVector3D::crossProduct(QVector3D(0, 1, 0), n)
-                                                                                   : QVector3D::crossProduct(QVector3D(0, 0, 1), n))
-                             .normalized();
-    const QVector3D ay = QVector3D::crossProduct(n, ax).normalized();
-    return QTransform(ax.x(), ax.y(), ay.x(), ay.y(), n.x() * elevation, n.y() * elevation);
-}
+// How points in space (a block's, say) are seen from above: their x and y by
+// a transform, and what each unit of their z moves them by, nothing when upright.
+struct View {
+    QTransform xy;
+    QPointF z;
+    QPointF map(const QPointF &p, double height) const { return xy.map(p) + z * height; }
+    QPointF direction(const QVector3D &v) const {
+        return QPointF(v.x() * xy.m11() + v.y() * xy.m21(), v.x() * xy.m12() + v.y() * xy.m22()) + z * v.z();
+    }
+    // The points at that height, as a transform.
+    QTransform at(double height) const { return xy * QTransform::fromTranslate(z.x() * height, z.y() * height); }
+    bool upright() const {
+        const double across = std::max({std::abs(xy.m11()), std::abs(xy.m12()), std::abs(xy.m21()), std::abs(xy.m22()), 1e-300});
+        return std::abs(z.x()) < across * 1e-6 && std::abs(z.y()) < across * 1e-6;
+    }
+    // The arbitrary axis algorithm: an entity's own axes (OCS) for its extrusion direction, seen.
+    View ocs(const QVector3D &normal) const {
+        const QVector3D n = normal.normalized();
+        if (n.isNull() || (std::abs(n.x()) < 1e-9 && std::abs(n.y()) < 1e-9 && n.z() > 0))
+            return *this;
+        const QVector3D ax = (std::abs(n.x()) < 1.0 / 64 && std::abs(n.y()) < 1.0 / 64 ? QVector3D::crossProduct(QVector3D(0, 1, 0), n)
+                                                                                       : QVector3D::crossProduct(QVector3D(0, 0, 1), n))
+                                 .normalized();
+        const QPointF x = direction(ax), y = direction(QVector3D::crossProduct(n, ax).normalized());
+        return {QTransform(x.x(), x.y(), y.x(), y.y(), xy.dx(), xy.dy()), direction(n)};
+    }
+};
 
 // Segments enough for an arc of `sweep` radians to look round.
 int arcSegments(double sweep) { return std::max(2, int(std::ceil(std::abs(sweep) / (2 * kPi / 96)))); }
@@ -308,9 +323,10 @@ QPolygonF spline(int degree, const QList<double> &knots, const QList<QPointF> &c
 
 struct SourceBlock {
     QPointF base;
+    double baseZ = 0;
     QList<Entity> entities;
-    int compiled = -1;    // its index in the drawing's blocks once read
-    bool reading = false; // being read: an insert of itself is left out
+    QHash<QByteArray, int> compiled; // its index in the drawing's blocks once read, for each way it is tilted
+    bool reading = false;            // being read: an insert of itself is left out
 };
 
 class Builder {
@@ -394,31 +410,34 @@ public:
         m_target->texts.append(t);
     }
 
-    // The block called `name` read into the drawing's blocks (once); its index, or -1.
-    int compile(const QString &name) {
+    // The block called `name` read into the drawing's blocks (once for each way
+    // it is tilted), about its base point and seen by `view`; its index, or -1.
+    int compile(const QString &name, const View &view) {
         auto it = blocks.find(name);
         if (it == blocks.end() || it->reading)
             return -1;
-        if (it->compiled >= 0)
-            return it->compiled;
+        QByteArray key;
+        for (double v : {view.xy.m11(), view.xy.m12(), view.xy.m21(), view.xy.m22(), view.z.x(), view.z.y()})
+            key += QByteArray::number(qRound64(v * 1e9)) + ' ';
+        if (const auto done = it->compiled.constFind(key); done != it->compiled.cend())
+            return *done;
         it->reading = true;
         const int index = int(m_out->blocks.size());
         m_out->blocks.append(CadDrawing::Block());
         // Its entities about its base point.
         const QList<Entity> entities = it->entities;
-        const QPointF base = it->base;
+        const QPointF base = view.map(it->base, it->baseZ);
         CadDrawing::Block content;
         CadDrawing::Block *outer = m_target;
         m_target = &content;
-        QTransform shift;
-        shift.translate(-base.x(), -base.y());
-        m_shift = shift;
+        const View outside = m_view;
+        m_view = {view.xy * QTransform::fromTranslate(-base.x(), -base.y()), view.z};
         entities_(entities);
-        m_shift = QTransform();
+        m_view = outside;
         m_target = outer;
         m_out->blocks[index] = content;
         it = blocks.find(name);
-        it->compiled = index;
+        it->compiled.insert(key, index);
         it->reading = false;
         return index;
     }
@@ -468,37 +487,42 @@ private:
         }
     }
 
-    void insert(const Entity &e) {
-        const QString name = decode(e.value(2)).trimmed().toUpper();
-        const QTransform shift = m_shift; // compiling may change it
-        const int block = compile(name);
-        m_shift = shift;
+    // The block called `name` where `view` sees it, its base point at `at`.
+    void place(const Entity &e, const QString &name, const View &view, const QPointF &at) {
+        // Upright, it is kept as drawn, once, and laid by its transform. Tilted (a
+        // truss drawn standing, laid down), its heights show: read as it is seen.
+        const bool upright = view.upright();
+        const QTransform turn(view.xy.m11(), view.xy.m12(), view.xy.m21(), view.xy.m22(), 0, 0);
+        const int block = compile(name, upright ? View() : View{turn, view.z});
         if (block < 0)
             return;
-        const double sx = e.number(41, 1), sy = e.number(42, 1);
-        const double rotation = e.number(50);
+        CadDrawing::Insert in;
+        in.block = block;
+        in.m = (upright ? turn : QTransform()) * QTransform::fromTranslate(at.x(), at.y());
+        in.layer = layerOf(e);
+        in.color = colorOf(e);
+        in.linetype = linetypeOf(e);
+        m_target->inserts.append(in);
+    }
+
+    void insert(const Entity &e) {
+        const QString name = decode(e.value(2)).trimmed().toUpper();
+        const double sx = e.number(41, 1), sy = e.number(42, 1), sz = e.number(43, 1);
         const int columns = std::clamp(e.integer(70, 1), 1, 1000), rows = std::clamp(e.integer(71, 1), 1, 1000);
         const double dc = e.number(44), dr = e.number(45);
-        const QTransform toOcs = ocs(e.extrusion());
+        const View own = m_view.ocs(e.extrusion());
+        QTransform s, turn;
+        s.scale(sx, sy);
+        turn.rotate(e.number(50));
+        const View view{s * turn * own.xy, own.z * sz};
         for (int r = 0; r < rows; ++r)
-            for (int c = 0; c < columns; ++c) {
-                QTransform s;
-                s.scale(sx, sy);
-                QTransform turn;
-                turn.rotate(rotation);
+            for (int c = 0; c < columns; ++c)
                 // The array's step, in the insert's turned axes.
-                QTransform at;
-                const QPointF step = turn.map(QPointF(c * dc, r * dr));
-                at.translate(e.number(10) + step.x(), e.number(20) + step.y());
-                CadDrawing::Insert in;
-                in.block = block;
-                in.m = s * turn * at * toOcs * m_shift;
-                in.layer = layerOf(e);
-                in.color = colorOf(e);
-                in.linetype = linetypeOf(e);
-                m_target->inserts.append(in);
-            }
+                place(e, name, view, own.map(e.point(10) + turn.map(QPointF(c * dc, r * dr)), e.number(30)));
     }
+
+    // An entity's point in space (its 10, 20 and 30, or 11, 21 and 31…), seen.
+    QPointF seen(const Entity &e, int code) const { return m_view.map(e.point(code), e.number(code + 20)); }
 
     void polyline(const Entity &e, const QList<Entity> &vertices) {
         const int flags = e.integer(70);
@@ -508,7 +532,7 @@ private:
             QList<QPointF> points;
             for (const Entity &v : vertices)
                 if ((v.integer(70) & 192) == 192 || ((v.integer(70) & 64) && !(v.integer(70) & 128)))
-                    points.append(v.point(10));
+                    points.append(seen(v, 10));
             for (const Entity &v : vertices) {
                 if ((v.integer(70) & 192) != 128)
                     continue;
@@ -518,20 +542,21 @@ private:
                     if (index > 0 && index <= points.size())
                         face.append(points[index - 1]);
                 }
-                addPath(e, m_shift, face, true);
+                addPath(e, QTransform(), face, true);
             }
             return;
         }
+        // A 3D polyline or a mesh is in the drawing's axes; a 2D one in its own.
+        const bool inSpace = flags & (8 | 16);
         QList<QPointF> points;
         QList<double> bulges;
         for (const Entity &v : vertices) {
             if (v.integer(70) & 16) // a spline's frame point
                 continue;
-            points.append(v.point(10));
+            points.append(inSpace ? seen(v, 10) : v.point(10));
             bulges.append(v.number(42));
         }
-        // A 3D polyline or a mesh is in the drawing's axes; a 2D one in its own.
-        const QTransform m = flags & (8 | 16) ? m_shift : ocs(e.extrusion(), e.number(30)) * m_shift;
+        const QTransform m = inSpace ? QTransform() : m_view.ocs(e.extrusion()).at(e.number(30));
         addPath(e, m, bulged(points, bulges, closed), closed);
     }
 
@@ -543,13 +568,13 @@ private:
         const QPointF at = aligned ? e.point(11) : e.point(10);
         const int halign = h == 1 || h == 4 ? 1 : h == 2 ? 2 : 0;
         const int valign = h == 4 ? 2 : std::clamp(v, 0, 3);
-        addText(e, ocs(e.extrusion()) * m_shift, at, e.number(40), e.number(50), words, halign, valign);
+        addText(e, m_view.ocs(e.extrusion()).at(e.number(aligned ? 31 : 30)), at, e.number(40), e.number(50), words, halign, valign);
     }
 
     void entity(const Entity &e) {
         const QByteArray &type = e.type;
         if (type == "LINE") {
-            addPath(e, m_shift, QPolygonF{e.point(10), e.point(11)}, false);
+            addPath(e, QTransform(), QPolygonF{seen(e, 10), seen(e, 11)}, false);
         } else if (type == "LWPOLYLINE") {
             QList<QPointF> points;
             QList<double> bulges;
@@ -564,7 +589,7 @@ private:
                 }
             }
             const bool closed = e.integer(70) & 1;
-            addPath(e, ocs(e.extrusion(), e.number(38)) * m_shift, bulged(points, bulges, closed), closed);
+            addPath(e, m_view.ocs(e.extrusion()).at(e.number(38)), bulged(points, bulges, closed), closed);
         } else if (type == "CIRCLE" || type == "ARC") {
             const double r = e.number(40);
             if (r <= 0)
@@ -578,11 +603,11 @@ private:
             appendArc(&points, e.point(10), r, a0, a1 - a0, false);
             if (circle)
                 points.removeLast(); // the first again: closed
-            addPath(e, ocs(e.extrusion()) * m_shift, points, circle);
+            addPath(e, m_view.ocs(e.extrusion()).at(e.number(30)), points, circle);
         } else if (type == "ELLIPSE") {
-            const QPointF c = e.point(10), major = e.point(11);
-            const double ratio = e.number(40, 1);
-            const QPointF minor = (e.extrusion().z() < 0 ? QPointF(major.y(), -major.x()) : QPointF(-major.y(), major.x())) * ratio;
+            const QVector3D along(float(e.number(11)), float(e.number(21)), float(e.number(31)));
+            const QPointF c = seen(e, 10), major = m_view.direction(along);
+            const QPointF minor = m_view.direction(QVector3D::crossProduct(e.extrusion().normalized(), along)) * e.number(40, 1);
             const double t0 = e.number(41, 0);
             double t1 = e.number(42, 2 * kPi);
             while (t1 <= t0)
@@ -594,10 +619,11 @@ private:
                 const double t = t0 + (t1 - t0) * i / n;
                 points.append(c + major * std::cos(t) + minor * std::sin(t));
             }
-            addPath(e, m_shift, points, whole);
+            addPath(e, QTransform(), points, whole);
         } else if (type == "SPLINE") {
             QList<double> knots, weights;
             QList<QPointF> control, fit;
+            QList<double> controlZ, fitZ;
             for (const Group &g : e.groups) {
                 if (g.code == 40)
                     knots.append(toNumber(g.value));
@@ -607,25 +633,31 @@ private:
                     control.append(QPointF(toNumber(g.value), 0));
                 else if (g.code == 20 && !control.isEmpty())
                     control.last().setY(toNumber(g.value));
+                else if (g.code == 30)
+                    controlZ.append(toNumber(g.value));
                 else if (g.code == 11)
                     fit.append(QPointF(toNumber(g.value), 0));
                 else if (g.code == 21 && !fit.isEmpty())
                     fit.last().setY(toNumber(g.value));
+                else if (g.code == 31)
+                    fitZ.append(toNumber(g.value));
             }
+            for (qsizetype i = 0; i < control.size(); ++i)
+                control[i] = m_view.map(control[i], controlZ.value(i));
+            for (qsizetype i = 0; i < fit.size(); ++i)
+                fit[i] = m_view.map(fit[i], fitZ.value(i));
             const bool closed = e.integer(70) & 1;
             const QPolygonF points = control.size() >= 2 ? spline(e.integer(71, 3), knots, control, weights) : QPolygonF(fit);
-            addPath(e, m_shift, points, closed);
+            addPath(e, QTransform(), points, closed);
         } else if (type == "SOLID" || type == "TRACE" || type == "3DFACE") {
             // Its corners go 1, 2, 4, 3 in a solid; round in a face.
             const bool face = type == "3DFACE";
-            QPolygonF points{e.point(10), e.point(11)};
-            if (face)
-                points << e.point(12) << e.point(13);
-            else
-                points << e.point(13) << e.point(12);
+            QPolygonF points;
+            for (int code : {10, 11, face ? 12 : 13, face ? 13 : 12})
+                points << (face ? seen(e, code) : e.point(code));
             if (points[2] == points[3])
                 points.removeLast();
-            addPath(e, face ? m_shift : ocs(e.extrusion()) * m_shift, points, true);
+            addPath(e, face ? QTransform() : m_view.ocs(e.extrusion()).at(e.number(30)), points, true);
         } else if (type == "TEXT" || type == "ATTRIB") {
             if (type == "ATTRIB" && (e.integer(70) & 1))
                 return;
@@ -644,36 +676,25 @@ private:
             const int halign = (attach - 1) % 3;
             const int valign = attach <= 3 ? 3 : attach <= 6 ? 2 : 1;
             // Its direction (11) is in the drawing's axes; its point too.
-            addText(e, m_shift, e.point(10), e.number(40), rotation, words, halign, valign);
+            addText(e, m_view.at(e.number(30)), e.point(10), e.number(40), rotation, words, halign, valign);
         } else if (type == "DIMENSION") {
             // Drawn by its own block, in the drawing's axes.
             const QString name = decode(e.value(2)).trimmed().toUpper();
-            const QTransform shift = m_shift;
-            const int block = compile(name);
-            m_shift = shift;
-            if (block >= 0) {
-                CadDrawing::Insert in;
-                in.block = block;
-                // Its block's base is the drawing's 0, whatever it says.
-                QTransform back;
-                const auto it = blocks.constFind(name);
-                if (it != blocks.cend())
-                    back.translate(it->base.x(), it->base.y());
-                in.m = back * m_shift;
-                in.layer = layerOf(e);
-                in.color = colorOf(e);
-                in.linetype = linetypeOf(e);
-                m_target->inserts.append(in);
-            }
+            // Its block's base is the drawing's 0, whatever it says.
+            if (const auto it = blocks.constFind(name); it != blocks.cend())
+                place(e, name, m_view, m_view.map(it->base, it->baseZ));
         } else if (type == "LEADER") {
             QPolygonF points;
+            QPointF at;
             for (const Group &g : e.groups) {
                 if (g.code == 10)
-                    points.append(QPointF(toNumber(g.value), 0));
-                else if (g.code == 20 && !points.isEmpty())
-                    points.last().setY(toNumber(g.value));
+                    at.setX(toNumber(g.value));
+                else if (g.code == 20)
+                    points.append(m_view.map(at = QPointF(at.x(), toNumber(g.value)), 0));
+                else if (g.code == 30 && !points.isEmpty())
+                    points.last() = m_view.map(at, toNumber(g.value));
             }
-            addPath(e, m_shift, points, false);
+            addPath(e, QTransform(), points, false);
         } else if (type == "POINT" || type == "VIEWPORT" || type == "SEQEND" || type == "VERTEX" || type == "ATTDEF") {
             // Nothing seen on the plan.
         } else {
@@ -698,7 +719,7 @@ public:
 private:
     CadDrawing *m_out;
     CadDrawing::Block *m_target = nullptr;
-    QTransform m_shift; // a block's base point taken off
+    View m_view; // the space being read, seen from above; a block's base point taken off
 };
 
 // The section's entities, read to its ENDSEC; a block section's into blocks.
@@ -1039,6 +1060,7 @@ bool Cad::readDxf(const QByteArray &data, CadDrawing *out, QString *error) {
                     const QString blockName = b.decode(e.value(2)).trimmed().toUpper();
                     current = &b.blocks[blockName];
                     current->base = e.point(10);
+                    current->baseZ = e.number(30);
                 } else if (e.type == "ENDBLK") {
                     current = nullptr;
                 } else if (current) {

@@ -1894,6 +1894,63 @@ private slots:
         QVERIFY(!Cad::readDxf("hello", &back, &error));
     }
 
+    // A 3D model's blocks: a truss drawn standing up (its length its z), laid
+    // down by its insert's extrusion, shows its length and stands where it is.
+    void readsTiltedBlocksFromAbove() {
+        QByteArray dxf;
+        auto g = [&dxf](int code, const QByteArray &value) { dxf += QByteArray::number(code) + "\n" + value + "\n"; };
+        auto insert = [&](const QByteArray &block, const QList<QByteArray> &at, const QList<QByteArray> &normal) {
+            g(0, "INSERT");
+            g(8, "0");
+            g(2, block);
+            for (int i = 0; i < 3; ++i)
+                g(10 + 10 * i, at[i]);
+            for (int i = 0; i < 3; ++i)
+                g(210 + 10 * i, normal[i]);
+        };
+        g(0, "SECTION");
+        g(2, "BLOCKS");
+        g(0, "BLOCK");
+        g(2, "TRUSS");
+        g(10, "0");
+        g(20, "0");
+        g(30, "1"); // its base, one up
+        g(0, "LINE");
+        g(8, "0");
+        for (const auto &[code, value] : {std::pair<int, const char *>{10, "0"}, {20, "0"}, {30, "1"}, {11, "0.5"}, {21, "0"}, {31, "4"}})
+            g(code, value);
+        g(0, "ENDBLK");
+        g(0, "BLOCK");
+        g(2, "PAIR");
+        insert("TRUSS", {"0", "0", "0"}, {"0", "0", "1"});
+        insert("TRUSS", {"0", "2", "0"}, {"0", "0", "1"});
+        g(0, "ENDBLK");
+        g(0, "ENDSEC");
+        g(0, "SECTION");
+        g(2, "ENTITIES");
+        insert("TRUSS", {"5", "6", "7"}, {"0", "0", "1"});  // standing
+        insert("TRUSS", {"5", "6", "7"}, {"1", "0", "0"});  // along x: its own axes are y, z, x
+        insert("TRUSS", {"5", "6", "20"}, {"1", "0", "0"}); // the same, further
+        insert("PAIR", {"5", "6", "7"}, {"1", "0", "0"});   // in a block itself tilted
+        g(0, "ENDSEC");
+        g(0, "EOF");
+        CadDrawing d;
+        QString error;
+        QVERIFY2(Cad::readDxf(dxf, &d, &error), qPrintable(error));
+        const QList<QLineF> expected{{5, 6, 5.5, 6}, {7, 5, 10, 5.5}, {20, 5, 23, 5.5}, {7, 5, 10, 5.5}, {7, 5, 10, 5.5}};
+        CadDrawing back;
+        QVERIFY(CadDrawing::unpack(d.pack(), &back));
+        for (const CadDrawing &drawing : {d, back}) {
+            QCOMPARE(drawing.paths.size(), expected.size());
+            for (int i = 0; i < expected.size(); ++i) {
+                QVERIFY(QLineF(drawing.paths[i].points.first(), expected[i].p1()).length() < 1e-5);
+                QVERIFY(QLineF(drawing.paths[i].points.last(), expected[i].p2()).length() < 1e-5);
+            }
+        }
+        // Read once for each way it is tilted: the model space, TRUSS twice, PAIR.
+        QCOMPARE(d.blocks.size(), 4);
+    }
+
     void sectionStandsInTheRoom() {
         const QByteArray dxf = sectionDxf();
         CadDrawing d;
