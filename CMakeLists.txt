@@ -104,6 +104,9 @@ else()
   install(TARGETS lxplot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES share/lxplot.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES share/lxplot.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+  # Its files, .lxplot and .lxcad, known as such and with an icon of their own.
+  install(FILES share/application-x-lxplot.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/mimetypes)
+  install(FILES share/lxplot-mime.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages RENAME lxplot.xml)
   install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/lxplot)
 endif()
 
