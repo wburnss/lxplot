@@ -322,7 +322,8 @@ void PlanView::paint(QPainter *painter) {
             painter->setBrush(Qt::NoBrush);
         }
     for (const auto &[points, open] : std::as_const(lit)) {
-    if (points.size() < (open ? 2 : 3) || m_view != QLatin1String("top"))
+    // In an elevation, only a line: the chord a fixture would hang on.
+    if (points.size() < (open ? 2 : 3) || (!open && m_view != QLatin1String("top")))
         continue;
     {
         QPolygonF outline;

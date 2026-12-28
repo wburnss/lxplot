@@ -48,6 +48,35 @@ Item {
         const b = view.mapTo3DScene(Qt.vector3d(x, y, 1000))
         return view.rayPick(a, b.minus(a).normalized())
     }
+    // What stands or hangs under (x, y), whatever fixture is before it: { uuid,
+    // at (mm, in the plan), toward (the eye) }, or null.
+    function pipeUnder(x, y) {
+        const a = view.mapTo3DScene(Qt.vector3d(x, y, 0))
+        const b = view.mapTo3DScene(Qt.vector3d(x, y, 1000))
+        const dir = b.minus(a).normalized()
+        for (const hit of view.rayPickAll(a, dir)) {
+            const uuid = hit.objectHit && hit.objectHit.uuid !== undefined ? hit.objectHit.uuid : ""
+            if (uuid !== "" && plan.isFixture(uuid)) continue
+            const p = hit.scenePosition
+            return { uuid: uuid, at: Qt.vector3d(p.x * 10, -p.z * 10, p.y * 10), toward: Qt.vector3d(-dir.x, dir.z, -dir.y) }
+        }
+        return null
+    }
+    // Putting down the library's fixture: what it would hang on under the pointer.
+    readonly property bool placing: win.tool === "place"
+    property var hanging: ({})
+    onPlacingChanged: hanging = ({})
+    function place(x, y, behind) {
+        if (win.placeType === "") return
+        const hit = pipeUnder(x, y)
+        if (hit !== null && hit.uuid !== ""
+            && plan.addFixtureAt(win.placeType, win.placeMode, hit.uuid, hit.at, hit.toward, behind) !== "") return
+        // Else down where the eye meets the floor.
+        const a = view.mapTo3DScene(Qt.vector3d(x, y, 0))
+        const dir = view.mapTo3DScene(Qt.vector3d(x, y, 1000)).minus(a)
+        const p = hit !== null ? hit.at : dir.y < -1e-6 ? Qt.vector3d((a.x - dir.x * a.y / dir.y) * 10, -(a.z - dir.z * a.y / dir.y) * 10, 0) : null
+        if (p !== null) plan.addFixture(win.placeType, win.placeMode, p.x, p.y)
+    }
     // Back to the view from the audience, framing the whole rig.
     function home() { look("home") }
     // The viewpoint last asked for: "home" (three quarters from the audience),
@@ -923,6 +952,8 @@ Item {
         }
         onPressed: (mouse) => {
             win.leaveFields() // the arrows and keys go to the plan again, not a field
+            // A click puts it down (the tap, below); a drag still turns the view.
+            if (stage.placing) { mouse.accepted = false; return }
             if (stage.aiming) {
                 aimingDrag = true
                 aim(mouse.x, mouse.y)
@@ -957,6 +988,10 @@ Item {
             }
             // In 5 cm steps, as on the plan; scene units are centimetres.
             const d = p.minus(anchor)
+            // Over a tower: on its chord there at once.
+            const over = lifting ? null : stage.pipeUnder(mouse.x, mouse.y)
+            if (!lifting && plan.holdSelectionAt(over !== null ? over.uuid : "", over !== null ? over.at : Qt.vector3d(0, 0, 0),
+                                                 over !== null ? over.toward : Qt.vector3d(0, 0, 1), win.chordKey(mouse.modifiers))) return
             if (lifting) plan.liftSelectionBy(Math.round(d.y * 10 / 50) * 50)
             else plan.moveSelectionBy(Math.round(d.x * 10 / 50) * 50, Math.round(-d.z * 10 / 50) * 50)
         }
@@ -1086,6 +1121,10 @@ Item {
         acceptedButtons: Qt.LeftButton
         onTapped: (point, button) => {
             if (stage.aiming) return
+            if (stage.placing) {
+                stage.place(point.position.x, point.position.y, win.chordKey(pickTap.point.modifiers))
+                return
+            }
             const hit = stage.pickAt(point.position.x, point.position.y)
             const uuid = hit.objectHit && hit.objectHit.uuid !== undefined ? hit.objectHit.uuid : ""
             // Fixtures are the grab's above, which selects them itself.
@@ -1094,6 +1133,40 @@ Item {
             const additive = (pickTap.point.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) !== 0
             if (uuid !== "") plan.select(uuid, additive)
             else if (!additive) plan.clearSelection()
+        }
+    }
+
+    // Where the fixture being put down would hang, as the pointer goes.
+    HoverHandler {
+        id: placeHover
+        enabled: stage.placing
+        onPointChanged: {
+            const hit = hovered ? stage.pipeUnder(point.position.x, point.position.y) : null
+            stage.hanging = hit !== null && hit.uuid !== ""
+                            ? plan.hangingAt(hit.uuid, hit.at, hit.toward, win.chordKey(point.modifiers)) : ({})
+        }
+    }
+    Rectangle {
+        objectName: "placeHint"
+        visible: stage.placing && placeHover.hovered
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 40
+        width: Math.min(parent.width - 16, placeText.implicitWidth + 24)
+        height: placeText.implicitHeight + 12
+        radius: Math.min(6, theme.radius)
+        color: theme.accent
+        Label {
+            id: placeText
+            anchors.fill: parent
+            anchors.margins: 6
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            color: theme.accentForeground
+            font.pixelSize: 12
+            text: stage.hanging.name === undefined ? qsTr("Click on a truss, a tower or a pipe to hang it there, or on the floor")
+                  : stage.hanging.label === undefined ? stage.hanging.name
+                  : qsTr("%1 · %2 chord · Alt: the one behind").arg(stage.hanging.name).arg(stage.hanging.label)
         }
     }
 

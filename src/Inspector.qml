@@ -799,6 +799,31 @@ Rectangle {
                     text: inspector.info.onStand === true ? qsTr("On %1 · Z sets its top, 1.25 to 2.5 m above what it stands on").arg(inspector.info.pipeName)
                           : inspector.info.pipeName ? qsTr("Hangs on %1").arg(inspector.info.pipeName) : qsTr("Not on a pipe")
                 }
+                // Which of the truss's chords it is on; on a tower, on which side of it too.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: inspector.info.fixtures === 1 && ((inspector.info.chords || []).length > 1 || inspector.info.onTower === true)
+                    spacing: 2
+                    Label { text: qsTr("Chord"); font.pixelSize: 11; color: win.muted }
+                    ComboBox {
+                        objectName: "fixtureChord"
+                        Layout.fillWidth: true
+                        font.pixelSize: 12
+                        Material.roundedScale: theme.radius
+                        model: inspector.info.chords || []
+                        currentIndex: inspector.info.chord === undefined ? -1 : inspector.info.chord
+                        onActivated: (i) => plan.setSelected("chord", i)
+                    }
+                    Button {
+                        objectName: "fixtureChordFace"
+                        visible: inspector.info.onTower === true
+                        text: qsTr("Other side")
+                        Material.roundedScale: theme.radius
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Held off the chord's next side, out of the tower")
+                        onClicked: plan.setSelected("chordFace", true)
+                    }
+                }
                 Label { text: qsTr("Layer"); font.pixelSize: 11; color: win.muted }
                 LayerPicker { objectName: "layerCombo"; Layout.fillWidth: true }
                 Label { text: qsTr("Color"); font.pixelSize: 11; color: win.muted }

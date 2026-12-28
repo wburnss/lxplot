@@ -5,7 +5,8 @@ import Lxplot
 // The rig seen square on: from the front (the audience's side), the back,
 // or either side. Click to pick, drag to move across and up, a band to pick
 // several, R or Alt with the wheel to turn in this view's plane, right drag
-// to pan. With the Draw tool, shapes are drawn in it: boxes and drapes go
+// to pan. A fixture dragged or, from the library, clicked onto a chord hangs
+// on it, a tower's too; Alt takes the one behind. With the Draw tool, shapes are drawn in it: boxes and drapes go
 // into the room, the other shapes, notes and dimensions belong to the view.
 Item {
     id: pane
@@ -23,6 +24,20 @@ Item {
     readonly property bool piping: win.tool === "pipe"
     // Taking a volume's underside and top off a section standing: two clicks.
     readonly property bool heights: win.tool === "heights"
+    // Putting down the library's fixture: what it would hang on under the pointer.
+    readonly property bool placing: win.tool === "place"
+    property var hanging: ({})
+    onPlacingChanged: showHanging(false)
+    // How near a chord takes a fixture, mm.
+    readonly property real reach: Math.min(600, 12 * 1000 / elevationView.pxPerMeter)
+    function showHanging(on, x, y, behind) {
+        const p = on ? elevationView.toPlan(x, y) : null
+        hanging = p !== null ? plan.hangingInView(view, p.x, p.y, reach, behind) : ({})
+        elevationView.outlineOpen = true
+        elevationView.outline = hanging.line || []
+        elevationView.snapShown = hanging.u !== undefined
+        if (hanging.u !== undefined) elevationView.snapMark = Qt.point(hanging.u, hanging.v)
+    }
     property bool started: false
     property point from
     readonly property bool cornerShape: !piping && ["rect", "ellipse", "box", "drape", "note"].indexOf(win.drawShape) >= 0
@@ -170,7 +185,7 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         preventStealing: true
-        cursorShape: pane.drawing || pane.heights ? Qt.CrossCursor : Qt.ArrowCursor
+        cursorShape: pane.drawing || pane.heights || pane.placing ? Qt.CrossCursor : Qt.ArrowCursor
         property bool dragging: false
         property bool banding: false
         property bool panning: false
@@ -182,6 +197,7 @@ Item {
         property point pressPlan
         onContainsMouseChanged: {
             if (containsMouse) win.activeView = pane.view
+            else if (pane.placing) pane.showHanging(false)
             else elevationView.snapShown = false
         }
 
@@ -193,6 +209,13 @@ Item {
             moved = false
             if (mouse.button !== Qt.LeftButton) {
                 panning = true
+                return
+            }
+            if (pane.placing) {
+                if (win.placeType === "") return
+                if (plan.addFixtureInView(pane.view, win.placeType, win.placeMode, pressPlan.x, pressPlan.y, pane.reach,
+                                          win.chordKey(mouse.modifiers)) === "")
+                    backend.say(qsTr("Click on a truss, a tower or a pipe to hang it there, or on the floor"))
                 return
             }
             if (pane.drawing) {
@@ -231,6 +254,10 @@ Item {
                 return
             }
             const free = (mouse.modifiers & Qt.ShiftModifier) !== 0
+            if (pane.placing) {
+                pane.showHanging(containsMouse, mouse.x, mouse.y, win.chordKey(mouse.modifiers))
+                return
+            }
             if (pane.drawing) {
                 pane.showSnap(mouse.x, mouse.y, free)
                 if (pane.started) elevationView.pipeTo = pane.drawPoint(mouse.x, mouse.y, free)
@@ -257,7 +284,9 @@ Item {
             } else if (dragging) {
                 if (!moved) plan.beginMove()
                 moved = true
-                plan.moveSelectionInView(pane.view, d.x, d.y)
+                // Onto a chord it comes near, unless Shift frees it or the magnet is off.
+                plan.dragSelectionInView(pane.view, d.x, d.y, p.x, p.y, free || !backend.magnet ? 0 : pane.reach,
+                                         win.chordKey(mouse.modifiers))
             } else if (banding) {
                 moved = true
                 elevationView.band = Qt.rect(pressAt.x, pressAt.y, mouse.x - pressAt.x, mouse.y - pressAt.y)
@@ -292,7 +321,7 @@ Item {
             touched = true
         }
         onDoubleClicked: (mouse) => {
-            if (pane.drawing || pane.heights) return
+            if (pane.drawing || pane.heights || pane.placing) return
             // A note: its words, in the inspector.
             if (plan.selectionInfo.shape === "note") {
                 inspector.editText()
@@ -326,7 +355,7 @@ Item {
     }
     // What a click does while drawing.
     Rectangle {
-        visible: (pane.drawing || pane.heights) && area.containsMouse
+        visible: (pane.drawing || pane.heights || pane.placing) && area.containsMouse
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 8
@@ -339,7 +368,10 @@ Item {
             anchors.centerIn: parent
             color: theme.accentForeground
             font.pixelSize: 12
-            text: pane.heights ? (pane.started ? qsTr("Click its top · it holds on the section's lines · Shift off them · Esc to cancel")
+            text: pane.placing ? (pane.hanging.name === undefined ? qsTr("Click on a truss, a tower or a pipe to hang it there, or on the floor")
+                                  : pane.hanging.label === undefined ? pane.hanging.name
+                                  : qsTr("%1 · %2 chord · Alt: the one behind").arg(pane.hanging.name).arg(pane.hanging.label))
+                  : pane.heights ? (pane.started ? qsTr("Click its top · it holds on the section's lines · Shift off them · Esc to cancel")
                                                : qsTr("Click the volume's underside on the section · Esc to cancel"))
                   : pane.piping ? (pane.started ? qsTr("Click where the pipe ends · level or upright, Shift for any slope · Esc to stop")
                                               : qsTr("Click where the pipe starts, at its height · Esc to stop"))

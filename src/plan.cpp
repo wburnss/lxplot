@@ -2916,7 +2916,7 @@ QString Plan::snapToChord(const QPointF &p, double tolerance, QPointF *onPipe, d
     QString best;
     double bestDistance = tolerance;
     for (const Pipe &pipe : m_pipes) {
-        if (!isVisible(pipe) || pipe.isCorner() || pipe.isStand())
+        if (!isVisible(pipe) || pipe.isCorner() || pipe.isStand() || isTower(pipe))
             continue;
         for (const Rail &rail : rails(pipe, true)) {
             if (QLineF(rail.a, rail.b).length() < 1)
@@ -2946,7 +2946,7 @@ QString Plan::snapToPipe(const QPointF &p, double tolerance, QPointF *onPipe, do
     double bestDistance = tolerance;
     for (const Pipe &pipe : m_pipes) {
         // Nothing hangs on a pipe that can't be seen, nor on a corner block.
-        if (!isVisible(pipe) || pipe.isCorner())
+        if (!isVisible(pipe) || pipe.isCorner() || isTower(pipe))
             continue;
         for (const Rail &rail : rails(pipe)) {
             // A tower is not hung on from above.
@@ -2972,6 +2972,10 @@ void Plan::rehang(Fixture &f, const Pipe &p) {
         f.pos = p.a;
         f.z = p.standTop();
         f.standing = true;
+        return;
+    }
+    if (isTower(p)) {
+        slideOnTower(f, p);
         return;
     }
     double best = 1e18;
@@ -3047,6 +3051,17 @@ void Plan::attachToPipe(Fixture &f, double tolerance, bool anyChord) {
     // Alt: any chord, the top one of a pair one over the other; on an upper
     // chord it stands on top, as on the floor.
     const QString uuid = anyChord ? snapToChord(f.pos, tolerance, &on, &z, true, &upper, &standZ) : snapToPipe(f.pos, tolerance, &on, &z);
+    // Or a tower's chord, clicked on: when nearer than any pipe over it, or
+    // already on one. Hung on a level pipe, it stays with those.
+    Hold tower;
+    double away = 0;
+    const bool wasOnTower = was && isTower(*was);
+    if ((!was || wasOnTower || uuid.isEmpty()) && towerFromAbove(f, &tower, &away)
+        && (uuid.isEmpty() || wasOnTower || away < QLineF(f.pos, on).length() - 20)) {
+        hold(f, tower);
+        return;
+    }
+    offTower(f);
     if (uuid.isEmpty()) {
         if (!onStand())
             f.pipe.clear();
@@ -3826,7 +3841,11 @@ void Plan::setSelected(const QString &key, const QVariant &value) {
                 setStandTop(*stand, value.toDouble());
             else
                 f->z = value.toDouble();
+            if (stand != m_pipes.end() && isTower(*stand))
+                slideOnTower(*f, *stand);
         }
+        else if (key == QLatin1String("chord")) toChord(*f, value.toInt());
+        else if (key == QLatin1String("chordFace")) toChord(*f, chordOf(*f), true);
         else if (key == QLatin1String("rotation")) f->rotation = std::fmod(value.toDouble() + 360, 360);
         else if (key == QLatin1String("tilt")) f->tilt = std::remainder(value.toDouble(), 360.0);
         else if (key == QLatin1String("roll")) f->roll = std::remainder(value.toDouble(), 360.0);
@@ -4078,6 +4097,16 @@ void Plan::distributeSelection() {
         if (f->pipe != p->uuid)
             return;
     checkpoint();
+    if (isTower(*p)) {
+        // Up it, each on the chord it was on.
+        std::stable_sort(list.begin(), list.end(), [](const Fixture *x, const Fixture *y) { return x->z < y->z; });
+        for (int i = 0; i < list.size(); ++i) {
+            list[i]->z = std::min(p->height, p->height + p->rise) + std::abs(p->rise) * (i + 0.5) / double(list.size());
+            slideOnTower(*list[i], *p);
+        }
+        commit();
+        return;
+    }
     const QPointF dir = p->b - p->a;
     const double len2 = QPointF::dotProduct(dir, dir);
     std::sort(list.begin(), list.end(), [&](Fixture *x, Fixture *y) {
@@ -4134,6 +4163,14 @@ void Plan::spreadSelection(double u1, double v1, double u2, double v2, const QSt
         } else {
             // Across the view to there, its depth kept.
             const double now = inView(&f).x();
+            // Along the tower it is on, it stays on it.
+            const Pipe *tower = pipe(f.pipe);
+            if (tower && isTower(*tower) && std::abs(at.x() - now) <= kSnap) {
+                f.z = std::max(0.0, at.y());
+                slideOnTower(f, *tower);
+                continue;
+            }
+            offTower(f);
             f.pos += QPointF(right.x(), right.y()) * (at.x() - now);
             f.z = std::max(0.0, at.y());
             f.pipe.clear();
@@ -4423,6 +4460,14 @@ void Plan::liftSelectionBy(double dz) {
         if (!m_selection.contains(f.uuid))
             continue;
         f.z = std::max(0.0, m_moveZ.value(f.uuid) + dz);
+        // Straight up or down a tower: along it.
+        if (const Pipe *tower = pipe(m_movePipe.value(f.uuid));
+            tower && isTower(*tower) && QLineF(f.pos, m_moveStart.value(f.uuid).first).length() < 1) {
+            f.pipe = tower->uuid;
+            slideOnTower(f, *tower);
+            m_lifted = m_lifted || std::abs(dz) > 0.5;
+            continue;
+        }
         if (std::abs(dz) > 0.5) {
             f.pipe.clear();
             m_lifted = true;
@@ -4446,6 +4491,8 @@ void Plan::beginMove() {
     m_moveStart.clear();
     m_movePipe.clear();
     m_hungFlat.clear();
+    m_held.clear();
+    m_moveFixture.clear();
     for (const Fixture &f : std::as_const(m_fixtures))
         m_movePipe.insert(f.uuid, f.pipe);
     m_moveZ.clear();
@@ -4463,8 +4510,10 @@ void Plan::beginMove() {
         if (m_selection.contains(t.uuid) && t.hasVolume())
             m_moveBase.insert(t.uuid, t.base);
     for (const Fixture &f : m_fixtures)
-        if (m_selection.contains(f.uuid) || m_moveStart.contains(f.pipe))
+        if (m_selection.contains(f.uuid) || m_moveStart.contains(f.pipe)) {
             m_moveStart.insert(f.uuid, {f.pos, QPointF()});
+            m_moveFixture.insert(f.uuid, f);
+        }
     for (const Tape &t : m_tapes)
         if (m_selection.contains(t.uuid))
             m_moveStart.insert(t.uuid, {t.a, t.b});
@@ -4515,7 +4564,7 @@ void Plan::endMove(bool anyChord) {
         if (!f.pipe.isEmpty() && m_moveStart.contains(f.pipe))
             continue;
         // Hung on a chord already, from the laid-flat view.
-        if (m_hungFlat.contains(f.uuid))
+        if (m_hungFlat.contains(f.uuid) || m_held.contains(f.uuid))
             continue;
         // Raised or lowered by hand: it stays at that height.
         if (m_lifted && m_selection.contains(f.uuid))
@@ -5795,6 +5844,12 @@ void Plan::updateSelectionInfo() {
             const Pipe *p = pipe(f->pipe);
             info.insert(QStringLiteral("pipeName"), p ? positionName(*p) : QString());
             info.insert(QStringLiteral("onStand"), p && p->isStand());
+            // The chords it can be on, and the one it is on.
+            if (const QStringList chords = p ? chordLabels(*p) : QStringList(); !chords.isEmpty()) {
+                info.insert(QStringLiteral("chords"), chords);
+                info.insert(QStringLiteral("chord"), chordOf(*f));
+                info.insert(QStringLiteral("onTower"), isTower(*p));
+            }
         }
         const QString type = info.value(QStringLiteral("type")).toString();
         if (!type.isEmpty() && m_library) {

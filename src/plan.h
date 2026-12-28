@@ -897,6 +897,25 @@ public:
                                       const QString &truss = QString());
     Q_INVOKABLE void moveSelectionInView(const QString &view, double du, double dv);
     Q_INVOKABLE void nudgeSelectionInView(const QString &view, double du, double dv);
+    // A drag in an elevation, the pointer now at (u, v): as moveSelectionInView, and
+    // a fixture brought within `tolerance` of a chord, a tower's too, is held on
+    // it at once. `behind` (Alt): on the chord behind the nearest one.
+    Q_INVOKABLE void dragSelectionInView(const QString &view, double du, double dv, double u, double v, double tolerance,
+                                         bool behind = false);
+    // What a fixture put down at (u, v) would hang on: { pipe, name, chord, label
+    // (which chord, in words), x, y, z, u, v,
+    // line (the chord, from end to end) }, or empty.
+    Q_INVOKABLE QVariantMap hangingInView(const QString &view, double u, double v, double tolerance, bool behind = false) const;
+    // Hung there; near the floor put down on it; anywhere else nothing (empty).
+    Q_INVOKABLE QString addFixtureInView(const QString &view, const QString &type, const QString &mode, double u, double v,
+                                         double tolerance, bool behind = false);
+    // The same in 3D: on the chord of `pipe` nearest `at` (mm), seen from `toward`.
+    Q_INVOKABLE QVariantMap hangingAt(const QString &pipe, const QVector3D &at, const QVector3D &toward, bool behind = false) const;
+    Q_INVOKABLE QString addFixtureAt(const QString &type, const QString &mode, const QString &pipe, const QVector3D &at,
+                                     const QVector3D &toward, bool behind = false);
+    // During a move in 3D: the one fixture moving held on the tower `pipe`
+    // there; false (and back where it set off) when it is no tower.
+    Q_INVOKABLE bool holdSelectionAt(const QString &pipe, const QVector3D &at, const QVector3D &toward, bool behind = false);
     // What an elevation's drawing holds on near (u, v): a corner of something
     // in it, else its outline, else the floor. { x, y } (u, v), or empty.
     Q_INVOKABLE QVariantMap objectSnapInView(const QString &view, double u, double v, double tolerance) const;
@@ -1457,6 +1476,23 @@ public:
     // `upper` says it is an upper chord, `standZ` where a fixture stands on its top.
     QString snapToChord(const QPointF &p, double tolerance, QPointF *onPipe, double *z, bool high = false, bool *upper = nullptr,
                         double *standZ = nullptr) const;
+    // A pipe or a truss standing up, or nearly: its chords are clamped on from the side.
+    static bool isTower(const Pipe &p);
+    // One tube something can be clamped on: its middle line, and, of a tower's,
+    // the ways out of the truss square to its faces (seen from above, length 1).
+    struct Chord {
+        QVector3D a, b;
+        double radius = 0;
+        bool upper = false; // what is put on it stands on it
+        QList<QPointF> faces;
+        QVector3D at(double t) const { return a + (b - a) * float(t); }
+        double alongAt(double z) const { return b.z() == a.z() ? 0 : std::clamp((z - a.z()) / (b.z() - a.z()), 0.0, 1.0); }
+    };
+    static QList<Chord> chordsOf(const Pipe &p);
+    // Which each is, in words: "downstage, audience's left".
+    QStringList chordLabels(const Pipe &p) const;
+    // The one a fixture is on, or -1.
+    int chordOf(const Fixture &f) const;
     // From the underside of the tube to where the fixture hangs: a hook clamp.
     static constexpr double kClampDrop = 80;
 
@@ -1499,6 +1535,30 @@ private:
     // Onto the nearest rail of its own pipe again, after the pipe changed.
     void rehang(Fixture &f, const Pipe &p);
     void setStandTop(Pipe &p, double top);
+    // Hanging on a chord pointed at (chords.cpp): which, how far along it (0 to
+    // 1) and, on a tower, on which face.
+    struct Hold {
+        QString pipe;
+        int chord = 0;
+        double t = 0;
+        QPointF face;
+    };
+    static QPointF faceToward(const Chord &c, const QPointF &toward);
+    double towerReach(const Fixture &f, const Chord &c) const;
+    bool sideOf(const Fixture &f, const Pipe &p, int *chord, QPointF *face) const;
+    void offTower(Fixture &f) const;
+    void hold(Fixture &f, const Hold &h) const;
+    void slideOnTower(Fixture &f, const Pipe &p) const;
+    bool towerFromAbove(const Fixture &f, Hold *h, double *distance) const;
+    bool holdInView(const QString &view, const QPointF &p, double tolerance, bool behind, const QVector3D &from, const QString &keep,
+                    Hold *hold) const;
+    bool holdAt(const QString &uuid, const QVector3D &at, const QVector3D &toward, bool behind, Hold *h) const;
+    QVariantMap describeHold(const Hold &h) const;
+    void toChord(Fixture &f, int chord, bool nextFace = false) const;
+    QString addHeld(const QString &type, const QString &mode, const Hold &h);
+    void backToStart(Fixture &f) const;
+    QHash<QString, Fixture> m_moveFixture; // each moving fixture as it set off
+    QSet<QString> m_held;                  // held on a chord by the drag: left as they are
     void fail(const QString &message);
     // At least one layer, every fixture in one of them, and a current one.
     void ensureLayers();
