@@ -37,6 +37,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 
 - Pick a type in the library, then **Space** hangs it under the pointer: on the pipe or truss chord there, or standing on the floor away from them.
 - With **Alt** (or **AltGr**) a fixture goes on the chord under the pointer, a square truss's top one.
+- It hangs from the front, back and side views and in 3D too: click the chord. On a **tower**, its base goes against the tube and its beam out; in the inspector, **Chord** picks which one and **Other side** the side of it. **Alt** takes the chord behind the nearest one.
 - A fixture dragged moves along its pipe, onto another, or onto the floor. In 3D it is dragged too; **Shift** moves it up and down.
 - The inspector sets its mode, name, Fixture ID, unit, universe and address, its color, gel and purpose, its exact position and how it is turned.
 - **Copy, cut and paste** (Ctrl+C, Ctrl+X, Ctrl+V) take pipes with the fixtures on them. Copies land under the pointer, unnumbered and unpatched.
