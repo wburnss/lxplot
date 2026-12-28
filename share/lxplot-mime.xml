@@ -5,6 +5,8 @@
     <comment xml:lang="fr">Plan lumière LXPlot</comment>
     <sub-class-of type="application/json"/>
     <icon name="application-x-lxplot"/>
+    <!-- Its own again: else a theme with a plain sheet for any file shows that one. -->
+    <generic-icon name="application-x-lxplot"/>
     <glob pattern="*.lxplot" weight="60"/>
     <glob pattern="*.lxcad" weight="60"/>
   </mime-type>
