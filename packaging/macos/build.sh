@@ -34,6 +34,9 @@ fi
 app="$build/LXPlot.app"
 # Qt and its QML modules (Quick 3D among them) into the app.
 "$qt/bin/macdeployqt" "$app" -qmldir="$root/src" -verbose=1
+# Database drivers come along with Qt's QML modules: LXPlot uses none, and some
+# look for libraries no Mac has.
+rm -rf "$app/Contents/PlugIns/sqldrivers"
 codesign --force --deep --sign - "$app"
 
 # A disk image with the app and a link to Applications, to drag it there.

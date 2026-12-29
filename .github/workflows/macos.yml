@@ -47,6 +47,7 @@ jobs:
       - name: Install from the disk image
         run: |
           sw_vers
+          mkdir -p shots
           hdiutil attach LXPlot-*.dmg -nobrowse -mountpoint /tmp/dmg
           cp -R /tmp/dmg/LXPlot.app /Applications/
           hdiutil detach /tmp/dmg
@@ -70,8 +71,8 @@ jobs:
           echo "$count binaries checked against macOS $macos"
           [[ $count -gt 0 && $bad -eq 0 ]]
       - name: Open a plan by its file
+        if: ${{ !cancelled() }} # Even when the check above fails: a Mac is long to get.
         run: |
-          mkdir -p shots
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/LXPlot.app
           open docs/demo.lxplot   # No app named: macOS picks LXPlot by the file's type.
           sleep 20
