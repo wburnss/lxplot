@@ -9091,6 +9091,9 @@ private slots:
             auto *planView = item(window->contentItem(), "planView");
             auto *planArea = item(window->contentItem(), "planArea");
             QVERIFY(planView && planArea);
+            // The plan brought back above is fitted 50 ms after it opened: once that is done, not
+            // between two clicks, as a slow machine would have it.
+            QTest::qWait(150);
             // The three clicks (x 0 to 1 m, y -3 to 5 m) in the middle of the view, whatever
             // the window's size: at its edges the view's own buttons would take them.
             planView->setProperty("pxPerMeter", std::min(20.0, std::min(planArea->width(), planArea->height()) * 0.5 / 8));
