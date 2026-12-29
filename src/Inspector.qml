@@ -172,6 +172,10 @@ Rectangle {
         currentIndex: layers.findIndex(l => l.uuid === inspector.info.layer)
         displayText: currentIndex < 0 ? "—" : currentText
         onActivated: (i) => plan.setSelected("layer", layers[i].uuid)
+        // A name cut short reads whole under the pointer.
+        ToolTip.visible: hovered && !popup.visible && contentItem.contentWidth > contentItem.width - contentItem.leftPadding - contentItem.rightPadding
+        ToolTip.text: displayText
+        ToolTip.delay: 400
     }
 
     Flickable {

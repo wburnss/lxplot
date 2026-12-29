@@ -11,6 +11,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlExpression>
 #include <QQmlContext>
+#include <QQmlProperty>
 #include <QSGRendererInterface>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -8615,6 +8616,35 @@ private slots:
                 QTRY_VERIFY(plan->layerList()[1].visible);
                 plan->undo();
                 plan->undo();
+                plan->undo();
+            }
+            // A layer's name cut short reads whole under the pointer; one that fits says nothing.
+            {
+                Plan *plan = backend.plan();
+                const QString whole = "Hall - low rails of the travelling walkways, at the height of the grid";
+                plan->addLayer(whole);
+                const QString last = "layerName_" + QString::number(plan->layerList().size() - 1);
+                QTRY_VERIFY(item(window->contentItem(), last));
+                const auto tip = [&](const QString &name, const QString &property) {
+                    auto *label = item(window->contentItem(), name);
+                    return QQmlProperty(label, "ToolTip." + property, qmlContext(label)).read();
+                };
+                const auto hover = [&](const QString &name) {
+                    auto *label = item(window->contentItem(), name);
+                    const QPoint at = label->mapToScene(QPointF(10, label->height() / 2)).toPoint();
+                    QTest::mouseMove(window, at + QPoint(3, 0));
+                    QTest::mouseMove(window, at);
+                };
+                QTRY_VERIFY(item(window->contentItem(), last)->property("truncated").toBool());
+                QVERIFY(!tip(last, "visible").toBool());
+                hover(last);
+                QTRY_VERIFY(tip(last, "visible").toBool());
+                QCOMPARE(tip(last, "text").toString(), whole);
+                hover("layerName_0");
+                QTRY_VERIFY(!tip(last, "visible").toBool());
+                QTest::qWait(600);
+                QVERIFY(!item(window->contentItem(), "layerName_0")->property("truncated").toBool());
+                QVERIFY(!tip("layerName_0", "visible").toBool());
                 plan->undo();
             }
             // 3D pages come from the 3D view now: no box for the drawn one, no

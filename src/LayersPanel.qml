@@ -213,6 +213,8 @@ ColumnLayout {
                 }
 
                 Label {
+                    id: nameLabel
+                    objectName: "layerName_" + row.index
                     Layout.fillWidth: true
                     visible: !row.editingThis
                     text: row.modelData.name
@@ -220,6 +222,11 @@ ColumnLayout {
                     font.pixelSize: 13
                     font.bold: row.modelData.current
                     opacity: row.modelData.visible ? 1 : 0.5
+                    // A name cut short reads whole under the pointer.
+                    HoverHandler { id: nameHover }
+                    ToolTip.visible: nameHover.hovered && nameLabel.truncated && !layerMenu.visible
+                    ToolTip.text: row.modelData.name
+                    ToolTip.delay: 400
                 }
                 TextField {
                     id: nameField
