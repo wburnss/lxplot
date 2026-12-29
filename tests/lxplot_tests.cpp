@@ -735,6 +735,86 @@ private slots:
                  qPrintable(QString::number(spots.first().toMap().value("intensity").toDouble())));
     }
 
+    // Some files rest lit (a dimmer or LEDs full by default): released, theirs is dark all the same.
+    void simulatorKeepsAReleasedFixtureDark() {
+        const auto resting = [](const QByteArray &attribute, bool lit, const QByteArray &as) {
+            QByteArray xml(kMovingHead);
+            const qsizetype at = xml.indexOf("Attribute=\"" + attribute + "\"", xml.indexOf("<ChannelFunction"));
+            const qsizetype from = xml.lastIndexOf("<DMXChannel ", at), to = xml.indexOf("</DMXChannel>", at);
+            QByteArray channel = xml.mid(from, to - from);
+            if (lit)
+                channel.replace("Default=\"0/1\"", "Default=\"255/1\"");
+            channel.replace(attribute, as);
+            return xml.replace(from, to - from, channel);
+        };
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        QDir().mkpath(library.folder());
+        Plan plan(&library);
+        Simulator sim(&plan, &library);
+        sim.setActive(true);
+        const auto beamOf = [&](const QString &uuid) { return sim.pose(uuid, sim.revision()).value("beams").toList().first().toMap(); };
+        for (const auto &[name, xml] : {std::pair{QString("Dimmer"), resting("Dimmer", true, "Dimmer")},
+                                        std::pair{QString("Led"), resting("Dimmer", true, "ColorAdd_W")}}) {
+            const QString file = "Acme@" + name + "@1.gdtf";
+            QVERIFY(Zip::write(library.folder() + "/" + file, {{"description.xml", xml}}));
+            QVERIFY(library.loadNow(library.folder() + "/" + file));
+            const GdtfType *type = library.type(file);
+            QVERIFY(type);
+            QCOMPARE(type->modes[0].channels[3].initial, 255);
+            const QString uuid = plan.addFixture(file, "Standard", 0, 0);
+            plan.select(uuid);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            QVERIFY(!beamOf(uuid).value("on").toBool());
+            // Aimed or zoomed only, it is still dark; full, it is lit; released, dark again.
+            sim.set("tilt", 20.0);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            sim.set("dimmer", 1.0);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(255));
+            QVERIFY(beamOf(uuid).value("on").toBool());
+            sim.release();
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            QVERIFY(!beamOf(uuid).value("on").toBool());
+        }
+    }
+
+    // A file with a geometry per mode names the yoke and head of each its own
+    // way; only the first is drawn, and turns for the others too.
+    void simulatorTurnsAModeWithItsOwnGeometry() {
+        QByteArray xml(kMovingHead);
+        const qsizetype modes = xml.indexOf("<DMXModes>");
+        QVERIFY(modes > 0);
+        QByteArray channels = xml.mid(modes);
+        for (const char *part : {"Yoke", "Head", "Beam", "Base"})
+            channels.replace("Geometry=\"" + QByteArray(part) + "\"", "Geometry=\"" + QByteArray(part) + " Std\"");
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        QDir().mkpath(library.folder());
+        Plan plan(&library);
+        Simulator sim(&plan, &library);
+        sim.setActive(true);
+        QList<QVariantList> turned;
+        for (const auto &[file, description] : {std::pair{QString("Acme@Own@1.gdtf"), xml},
+                                                std::pair{QString("Acme@Std@1.gdtf"), QByteArray(xml.first(modes) + channels)}}) {
+            QVERIFY(Zip::write(library.folder() + "/" + file, {{"description.xml", description}}));
+            QVERIFY(library.loadNow(library.folder() + "/" + file));
+            const QString uuid = plan.addFixture(file, "Standard", 0, 0);
+            plan.select(uuid);
+            const auto joints = [&] { return sim.pose(uuid, sim.revision()).value("joints").toList(); };
+            const QVariantList rest = joints();
+            QCOMPARE(rest.size(), 3);
+            sim.set("pan", 40.0);
+            const QVariantList panned = joints();
+            QVERIFY(panned != rest);
+            sim.set("tilt", 30.0);
+            const QVariantList tilted = joints();
+            QVERIFY(tilted[2] != panned[2]);
+            QCOMPARE(tilted[1], panned[1]); // the yoke stays
+            turned << tilted;
+        }
+        QCOMPARE(turned[1], turned[0]);
+    }
+
     void libraryDeletesATypeToTheTrash() {
         QTemporaryDir dir;
         Library library(dir.path() + "/library");

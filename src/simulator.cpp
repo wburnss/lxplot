@@ -378,15 +378,18 @@ const Simulator::Rig &Simulator::rig(const QString &type, const QString &modeNam
             }
             r.beams.append(beam);
         }
-        // Pan and tilt on a geometry this file doesn't have: the first joints.
+        // Pan and tilt on a geometry that isn't drawn: a file may have one per
+        // mode, each with its own names, and the first mode's is. Pan turns the
+        // first joint, tilt the one that carries the light.
+        const int lit = r.beams.first().joint;
         for (int c = 0; c < r.channels.size(); ++c) {
-            if (placed.contains(c) || names.contains(r.channels[c].geometry))
+            if (names.contains(r.channels[c].geometry))
                 continue;
             const Use u{c, shifted(r.channels[c].offsets, 0)};
             if (hasFunction(r.channels[c], QStringLiteral("Pan")) && r.joints.size() > 1)
                 r.joints[1].pan.append(u);
             if (hasFunction(r.channels[c], QStringLiteral("Tilt")) && r.joints.size() > 1)
-                r.joints.last().tilt.append(u);
+                r.joints[lit > 0 && lit < r.joints.size() ? lit : r.joints.size() - 1].tilt.append(u);
             keep(u);
             placed.insert(c);
         }
@@ -411,10 +414,22 @@ QByteArray Simulator::encode(const Fixture &f, const Rig &rig) const {
     for (const Use &u : rig.all)
         write(frame, u.bytes, rig.channels[u.channel].initial);
     const QVariantMap values = m_values.value(f.uuid);
-    if (values.isEmpty())
-        return frame;
     const bool hasDimmer = std::any_of(rig.all.cbegin(), rig.all.cend(),
                                        [&](const Use &u) { return hasFunction(rig.channels[u.channel], QStringLiteral("Dimmer")); });
+    // Dark until it is given an intensity, as on a console: some files rest
+    // with the dimmer full, or the LEDs where there is no dimmer.
+    if (!values.contains(QStringLiteral("dimmer")))
+        for (const Use &u : rig.all) {
+            const GdtfChannel &c = rig.channels[u.channel];
+            const QString main = c.functions.first().attribute;
+            const QString level = hasFunction(c, QStringLiteral("Dimmer")) ? QStringLiteral("Dimmer")
+                                  : !hasDimmer && isAdditive(main)         ? main
+                                                                           : QString();
+            if (const qint64 off = level.isEmpty() ? -1 : encodeLevel(c, level, 0); off >= 0)
+                write(frame, u.bytes, off);
+        }
+    if (values.isEmpty())
+        return frame;
     bool hasWhite = false, hasAdditive = false, hasSubtractive = false;
     for (const Use &u : rig.all) {
         const QString a = rig.channels[u.channel].functions.first().attribute;
