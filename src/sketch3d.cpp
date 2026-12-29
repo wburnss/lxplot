@@ -219,7 +219,7 @@ QByteArray Plan::sketchGeometryKey() const {
     QJsonObject from = toJson();
     for (const QString &key : from.keys())
         if (key != QLatin1String("fixtures") && key != QLatin1String("pipes") && key != QLatin1String("tapes")
-            && key != QLatin1String("layers") && key != QLatin1String("sketchDetail"))
+            && key != QLatin1String("layers") && key != QLatin1String("layerGroups") && key != QLatin1String("sketchDetail"))
             from.remove(key);
     for (const char *list : {"fixtures", "pipes", "tapes"}) {
         QJsonArray kept;

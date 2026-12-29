@@ -3963,8 +3963,8 @@ ApplicationWindow {
                                                 required property var modelData
                                                 readonly property bool shown: plan.revision >= 0 && plan.pageLayerShown(sheetView.kind, modelData.uuid)
                                                 objectName: "pageLayer_" + modelData.name
-                                                text: modelData.name + (modelData.visible ? "" : "  " + qsTr("(hidden everywhere)"))
-                                                enabled: modelData.visible
+                                                text: modelData.name + (modelData.shown ? "" : "  " + qsTr("(hidden everywhere)"))
+                                                enabled: modelData.shown
                                                 height: 32
                                                 font.pixelSize: 12
                                                 focusPolicy: Qt.NoFocus

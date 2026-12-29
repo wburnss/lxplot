@@ -2498,6 +2498,7 @@ QString Plan::addTrussCorner(double x1, double y1, double x2, double y2, const Q
 void Plan::ensureLayers() {
     if (m_layers.isEmpty())
         m_layers.append({newUuid(), tr("Lighting"), true});
+    tidyLayerGroups();
     QSet<QString> known;
     for (const Layer &l : std::as_const(m_layers))
         known.insert(l.uuid);
@@ -2564,7 +2565,10 @@ void Plan::setLayerColor(const QString &uuid, const QString &color) {
 
 bool Plan::layerVisible(const QString &uuid) const {
     const Layer *l = layer(uuid);
-    return !l || l->visible;
+    if (!l || !l->visible)
+        return !l;
+    return std::none_of(m_layerGroups.cbegin(), m_layerGroups.cend(),
+                        [&](const LayerGroup &g) { return g.uuid == l->group && !g.visible; });
 }
 
 int Plan::layerPipeCount(const QString &uuid) const {
@@ -2577,6 +2581,7 @@ QVariantList Plan::layers() const {
         list.append(QVariantMap{
             {QStringLiteral("uuid"), l.uuid}, {QStringLiteral("name"), l.name},
             {QStringLiteral("visible"), l.visible}, {QStringLiteral("count"), layerCount(l.uuid)},
+            {QStringLiteral("shown"), layerVisible(l.uuid)}, {QStringLiteral("group"), l.group},
             {QStringLiteral("pipes"), layerPipeCount(l.uuid)},
             {QStringLiteral("tapes"), layerTapeCount(l.uuid)},
             {QStringLiteral("color"), l.color},
@@ -2593,9 +2598,12 @@ void Plan::setCurrentLayer(const QString &uuid) {
         if (l.uuid == uuid) {
             m_currentLayer = uuid;
             // Hanging fixtures in a hidden layer would make them vanish.
-            if (!l.visible) {
+            if (!layerVisible(uuid)) {
                 checkpoint();
                 l.visible = true;
+                for (LayerGroup &g : m_layerGroups)
+                    if (g.uuid == l.group)
+                        g.visible = true;
             }
             commit();
             return;
@@ -2656,14 +2664,20 @@ void Plan::setLayerVisible(const QString &uuid, bool visible) {
         }
 }
 
-void Plan::soloLayer(const QString &uuid) {
+void Plan::soloLayers(const QSet<QString> &uuids) {
     const bool alreadySolo = std::all_of(m_layers.cbegin(), m_layers.cend(),
-                                         [&](const Layer &l) { return l.visible == (l.uuid == uuid); });
+                                         [&](const Layer &l) { return layerVisible(l.uuid) == uuids.contains(l.uuid); });
     checkpoint();
     for (Layer &l : m_layers)
-        l.visible = alreadySolo || l.uuid == uuid;
+        l.visible = alreadySolo || uuids.contains(l.uuid);
+    for (LayerGroup &g : m_layerGroups)
+        g.visible = true;
     dropHiddenFromSelection();
     commit();
+}
+
+void Plan::soloLayer(const QString &uuid) {
+    soloLayers({uuid});
 }
 
 void Plan::deleteLayer(const QString &uuid) {
@@ -2685,22 +2699,146 @@ void Plan::deleteLayer(const QString &uuid) {
         if (t.layer == uuid)
             t.layer = heir;
     m_layers.removeAt(i);
+    tidyLayerGroups();
     if (m_currentLayer == uuid)
         m_currentLayer = heir;
+    commit();
+}
+
+void Plan::moveLayers(qsizetype from, qsizetype count, int by) {
+    const qsizetype next = by < 0 ? from - 1 : from + count;
+    if (by == 0 || next < 0 || next >= m_layers.size())
+        return;
+    const QString own = m_layers[from].group, group = m_layers[next].group;
+    // One layer of a group stays in it; anything else passes a whole group.
+    const bool within = count == 1 && !own.isEmpty()
+                        && std::count_if(m_layers.cbegin(), m_layers.cend(), [&](const Layer &l) { return l.group == own; }) > 1;
+    if (within && group != own)
+        return;
+    const qsizetype past = within || group.isEmpty()
+                               ? 1
+                               : std::count_if(m_layers.cbegin(), m_layers.cend(), [&](const Layer &l) { return l.group == group; });
+    checkpoint();
+    const auto first = m_layers.begin() + from;
+    if (by < 0)
+        std::rotate(first - past, first, first + count);
+    else
+        std::rotate(first, first + count, first + count + past);
     commit();
 }
 
 void Plan::moveLayer(const QString &uuid, int by) {
     for (qsizetype i = 0; i < m_layers.size(); ++i)
         if (m_layers[i].uuid == uuid) {
-            const qsizetype to = std::clamp<qsizetype>(i + by, 0, m_layers.size() - 1);
-            if (to == i)
-                return;
+            moveLayers(i, 1, by);
+            return;
+        }
+}
+
+// ---------------------------------------------------------------- layer groups
+
+void Plan::tidyLayerGroups() {
+    QSet<QString> known, placed;
+    for (const LayerGroup &g : std::as_const(m_layerGroups))
+        known.insert(g.uuid);
+    for (Layer &l : m_layers)
+        if (!known.contains(l.group))
+            l.group.clear();
+    // A group stands where its first layer does.
+    QList<Layer> sorted;
+    for (const Layer &l : std::as_const(m_layers)) {
+        if (l.group.isEmpty()) {
+            sorted.append(l);
+        } else if (!placed.contains(l.group)) {
+            placed.insert(l.group);
+            for (const Layer &m : std::as_const(m_layers))
+                if (m.group == l.group)
+                    sorted.append(m);
+        }
+    }
+    m_layers = sorted;
+    m_layerGroups.removeIf([&](const LayerGroup &g) { return !placed.contains(g.uuid); });
+}
+
+QVariantList Plan::layerGroups() const {
+    QVariantList list;
+    for (const LayerGroup &g : m_layerGroups)
+        list.append(QVariantMap{
+            {QStringLiteral("uuid"), g.uuid}, {QStringLiteral("name"), g.name}, {QStringLiteral("visible"), g.visible}});
+    return list;
+}
+
+QString Plan::setLayerGroup(const QString &group, const QString &name, const QStringList &layers) {
+    const auto named = [](const QString &uuid) { return [uuid](const LayerGroup &g) { return g.uuid == uuid; }; };
+    if (std::none_of(m_layers.cbegin(), m_layers.cend(), [&](const Layer &l) { return layers.contains(l.uuid); })
+        || (!group.isEmpty() && std::none_of(m_layerGroups.cbegin(), m_layerGroups.cend(), named(group))))
+        return {};
+    checkpoint();
+    const QString uuid = group.isEmpty() ? newUuid() : group;
+    if (group.isEmpty())
+        m_layerGroups.append({uuid, QString(), true});
+    LayerGroup &g = *std::find_if(m_layerGroups.begin(), m_layerGroups.end(), named(uuid));
+    if (!name.trimmed().isEmpty())
+        g.name = name.trimmed();
+    for (int i = 1; g.name.isEmpty(); ++i) {
+        const QString candidate = tr("Group %1").arg(i);
+        if (std::none_of(m_layerGroups.cbegin(), m_layerGroups.cend(), [&](const LayerGroup &o) { return o.name == candidate; }))
+            g.name = candidate;
+    }
+    for (Layer &l : m_layers) {
+        if (layers.contains(l.uuid))
+            l.group = uuid;
+        else if (l.group == uuid)
+            l.group.clear();
+    }
+    tidyLayerGroups();
+    dropHiddenFromSelection();
+    commit();
+    return uuid;
+}
+
+void Plan::setLayerGroupVisible(const QString &group, bool visible) {
+    for (LayerGroup &g : m_layerGroups)
+        if (g.uuid == group && g.visible != visible) {
             checkpoint();
-            m_layers.move(i, to);
+            g.visible = visible;
+            dropHiddenFromSelection();
             commit();
             return;
         }
+}
+
+void Plan::soloLayerGroup(const QString &group) {
+    QSet<QString> uuids;
+    for (const Layer &l : std::as_const(m_layers))
+        if (!group.isEmpty() && l.group == group)
+            uuids.insert(l.uuid);
+    if (!uuids.isEmpty())
+        soloLayers(uuids);
+}
+
+void Plan::ungroupLayers(const QString &group) {
+    for (qsizetype i = 0; i < m_layerGroups.size(); ++i)
+        if (m_layerGroups[i].uuid == group) {
+            checkpoint();
+            for (Layer &l : m_layers)
+                if (l.group == group) {
+                    l.visible = l.visible && m_layerGroups[i].visible;
+                    l.group.clear();
+                }
+            m_layerGroups.removeAt(i);
+            commit();
+            return;
+        }
+}
+
+void Plan::moveLayerGroup(const QString &group, int by) {
+    if (group.isEmpty())
+        return;
+    const auto in = [&](const Layer &l) { return l.group == group; };
+    const auto first = std::find_if(m_layers.cbegin(), m_layers.cend(), in);
+    if (first != m_layers.cend())
+        moveLayers(first - m_layers.cbegin(), std::count_if(m_layers.cbegin(), m_layers.cend(), in), by);
 }
 
 void Plan::selectLayer(const QString &uuid) {
@@ -6080,11 +6218,15 @@ QJsonObject Plan::toJson() const {
     for (const Tape &t : m_tapes)
         tapes.append(tapeToJson(t));
     QJsonArray layers;
-    for (const Layer &l : m_layers)
-        layers.append(QJsonObject{
+    for (const Layer &l : m_layers) {
+        QJsonObject o{
             {QStringLiteral("uuid"), l.uuid}, {QStringLiteral("name"), l.name},
             {QStringLiteral("visible"), l.visible}, {QStringLiteral("color"), l.color},
-        });
+        };
+        if (!l.group.isEmpty())
+            o.insert(QStringLiteral("group"), l.group);
+        layers.append(o);
+    }
     return {
         {QStringLiteral("format"), QStringLiteral("lxplot")},
         {QStringLiteral("version"), 1},
@@ -6273,6 +6415,12 @@ QJsonObject Plan::toJson() const {
              return QJsonValue(o);
          }()},
         {QStringLiteral("layers"), layers},
+        {QStringLiteral("layerGroups"), m_layerGroups.isEmpty() ? QJsonValue() : [this] {
+             QJsonArray list;
+             for (const LayerGroup &g : m_layerGroups)
+                 list.append(QJsonObject{{QStringLiteral("uuid"), g.uuid}, {QStringLiteral("name"), g.name}, {QStringLiteral("visible"), g.visible}});
+             return QJsonValue(list);
+         }()},
         {QStringLiteral("underlays"), m_underlays.isEmpty() ? QJsonValue() : [this] {
              QJsonArray list;
              for (const Underlay &u : m_underlays) {
@@ -6603,7 +6751,14 @@ bool Plan::fromJson(const QJsonObject &json, QString *error) {
         l.visible = o.value(QStringLiteral("visible")).toBool(true);
         if (const QColor c(o.value(QStringLiteral("color")).toString()); c.isValid())
             l.color = c.name();
+        l.group = o.value(QStringLiteral("group")).toString();
         m_layers.append(l);
+    }
+    m_layerGroups.clear();
+    for (const QJsonValue &v : json.value(QStringLiteral("layerGroups")).toArray()) {
+        const QJsonObject o = v.toObject();
+        m_layerGroups.append({o.value(QStringLiteral("uuid")).toString(newUuid()), o.value(QStringLiteral("name")).toString(),
+                              o.value(QStringLiteral("visible")).toBool(true)});
     }
     m_currentLayer = json.value(QStringLiteral("currentLayer")).toString();
     for (const QJsonValue &v : json.value(QStringLiteral("pipes")).toArray())
@@ -6716,6 +6871,7 @@ void Plan::clear() {
     m_hoists.clear();
     ++m_content;
     m_layers.clear();
+    m_layerGroups.clear();
     ensureLayers();
     m_selection.clear();
     m_undo.clear();

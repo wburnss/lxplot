@@ -2854,6 +2854,91 @@ private slots:
         QCOMPARE(f.plan.layerList().size(), 1);
     }
 
+    void layerGroupsShowAndHideTogether() {
+        Fixture_ f;
+        const QString a = f.plan.currentLayer();
+        const QString onA = f.plan.addFixture("Acme@Probe@1.gdtf", "", 0, 0);
+        const QString b = f.plan.addLayer("B"), c = f.plan.addLayer("C"), d = f.plan.addLayer("D");
+        f.plan.addFixture("Acme@Probe@1.gdtf", "", 2000, 0);
+        const auto order = [&] {
+            QStringList list;
+            for (const Layer &l : f.plan.layerList())
+                list << l.uuid;
+            return list;
+        };
+        QVERIFY(f.plan.setLayerGroup("", "None", {}).isEmpty());
+        QVERIFY(f.plan.setLayerGroup("unknown", "None", {a}).isEmpty());
+
+        // Its layers follow one another, from the first one's place.
+        const QString g = f.plan.setLayerGroup("", " ", {a, d});
+        QCOMPARE(order(), (QStringList{a, d, b, c}));
+        QCOMPARE(f.plan.layerGroupList().first().name, QString("Group 1"));
+
+        // Hidden at once, out of the selection; shown again, each as it was.
+        f.plan.setLayerVisible(d, false);
+        f.plan.select(onA);
+        f.plan.setLayerGroupVisible(g, false);
+        QVERIFY(f.plan.selection().isEmpty());
+        QVERIFY(!f.plan.layerVisible(a) && !f.plan.layerVisible(d) && f.plan.layerVisible(b));
+        QVERIFY(f.plan.layers().first().toMap().value("visible").toBool());
+        QVERIFY(!f.plan.layers().first().toMap().value("shown").toBool());
+        QCOMPARE(f.plan.fixtureAt(0, 0).value("visible").toBool(), false);
+
+        // Kept in the file, hidden and all.
+        const QString path = f.dir.path() + "/groups.lxplot";
+        QVERIFY(f.plan.save(path));
+        Plan other(&f.library);
+        QVERIFY(other.load(path));
+        QCOMPARE(other.toJson(), f.plan.toJson());
+        QVERIFY(!other.layerVisible(a));
+
+        f.plan.setLayerGroupVisible(g, true);
+        QVERIFY(f.plan.layerVisible(a) && !f.plan.layerVisible(d));
+        f.plan.undo();
+        QVERIFY(!f.plan.layerVisible(a));
+        // Made current, a layer is shown, its group with it.
+        f.plan.setCurrentLayer(a);
+        QVERIFY(f.plan.layerVisible(a));
+
+        // Alone, then everything again.
+        f.plan.soloLayerGroup(g);
+        QVERIFY(f.plan.layerVisible(a) && f.plan.layerVisible(d) && !f.plan.layerVisible(b) && !f.plan.layerVisible(c));
+        f.plan.soloLayerGroup(g);
+        QVERIFY(f.plan.layerVisible(b) && f.plan.layerVisible(c));
+
+        // A layer moves within its group, one outside past the whole of it, a group in one piece.
+        f.plan.moveLayer(d, 1);
+        QCOMPARE(order(), (QStringList{a, d, b, c}));
+        f.plan.moveLayer(d, -1);
+        QCOMPARE(order(), (QStringList{d, a, b, c}));
+        f.plan.moveLayer(b, -1);
+        QCOMPARE(order(), (QStringList{b, d, a, c}));
+        f.plan.moveLayerGroup(g, 1);
+        QCOMPARE(order(), (QStringList{b, c, d, a}));
+        f.plan.moveLayerGroup(g, 1);
+        QCOMPARE(order(), (QStringList{b, c, d, a}));
+
+        // Given other layers, it takes them from their group; left empty, that one goes.
+        const QString h = f.plan.setLayerGroup("", "H", {c});
+        QCOMPARE(f.plan.setLayerGroup(g, "G", {a, c}), g);
+        QCOMPARE(f.plan.layerGroupList().size(), 1);
+        QCOMPARE(f.plan.layerGroupList().first().name, QString("G"));
+        QVERIFY(f.plan.layer(d)->group.isEmpty());
+        QVERIFY(h != g);
+
+        // Taken apart hidden, its layers stay hidden. A group goes with its last layer.
+        f.plan.setLayerGroupVisible(g, false);
+        f.plan.ungroupLayers(g);
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+        QVERIFY(!f.plan.layerVisible(a) && !f.plan.layerVisible(c));
+        f.plan.setLayerGroup("", "Last", {c});
+        f.plan.deleteLayer(c);
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+        f.plan.setLayerGroup("", "Gone", {a});
+        f.plan.clear();
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+    }
+
     void copiesCutsAndPastes() {
         Fixture_ f;
         const QString pipe = f.plan.addPipe(-2000, 3000, 2000, 3000, 6000, "LX1");
@@ -8698,6 +8783,46 @@ private slots:
                 plan->undo();
                 plan->undo();
             }
+            // Layers grouped from the panel: one eye for all, a click folds them.
+            {
+                Plan *plan = backend.plan();
+                const qsizetype before = plan->layerList().size();
+                plan->addLayer("In a group");
+                const auto click = [&](const QString &name) {
+                    auto *at = item(window->contentItem(), name);
+                    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                      at->mapToScene(QPointF(at->width() / 2, at->height() / 2)).toPoint());
+                };
+                QTRY_VERIFY(item(window->contentItem(), "addLayerGroup"));
+                click("addLayerGroup");
+                QTRY_VERIFY(item(window->contentItem(), "layerGroupTick_1"));
+                QVERIFY(!item(window->contentItem(), "layerGroupAccept")->isEnabled());
+                QTest::qWait(400); // the popup's opening
+                click("layerGroupTick_0");
+                click("layerGroupTick_1");
+                QTRY_VERIFY(item(window->contentItem(), "layerGroupAccept")->isEnabled());
+                if (qEnvironmentVariableIsSet("LXPLOT_SHOTS"))
+                    window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/layer-group-editor.png");
+                click("layerGroupAccept");
+                QTRY_COMPARE(plan->layerGroupList().size(), 1);
+                QTRY_VERIFY(item(window->contentItem(), "layerEyeGroup_0"));
+                QTest::qWait(400); // and its closing
+                if (qEnvironmentVariableIsSet("LXPLOT_SHOTS"))
+                    window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/layer-group.png");
+                click("layerEyeGroup_0");
+                QTRY_VERIFY(!plan->layerVisible(plan->layerList()[0].uuid));
+                QVERIFY(!plan->layerVisible(plan->layerList()[1].uuid));
+                QTRY_VERIFY(item(window->contentItem(), "layerNameGroup_0"));
+                click("layerNameGroup_0");
+                QTRY_VERIFY(!item(window->contentItem(), "layerName_0"));
+                click("layerNameGroup_0");
+                QTRY_VERIFY(item(window->contentItem(), "layerName_0"));
+                plan->undo();
+                plan->undo();
+                plan->undo();
+                QCOMPARE(plan->layerList().size(), before);
+                QVERIFY(plan->layerGroupList().isEmpty());
+            }
             // A layer's name cut short reads whole under the pointer; one that fits says nothing.
             {
                 Plan *plan = backend.plan();
@@ -8717,6 +8842,7 @@ private slots:
                 };
                 QTRY_VERIFY(item(window->contentItem(), last)->property("truncated").toBool());
                 QVERIFY(!tip(last, "visible").toBool());
+                QTest::qWait(200); // the list makes room for the new row, moving the others
                 hover(last);
                 QTRY_VERIFY(tip(last, "visible").toBool());
                 QCOMPARE(tip(last, "text").toString(), whole);
