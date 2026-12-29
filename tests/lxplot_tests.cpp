@@ -7073,6 +7073,18 @@ private slots:
         QTest::mouseRelease(window, Qt::LeftButton, Qt::ShiftModifier, again + QPoint(0, 80));
         QVERIFY2(plan->fixtures().first().z < moved.z - 100, qPrintable(QString::number(plan->fixtures().first().z)));
         QVERIFY(plan->fixtures().first().pipe.isEmpty());
+        // A whole venue, framed from more than 100 m away, is not cut off.
+        plan->addShape("box", -40000, -45000, 40000, 45000);
+        plan->clearSelection();
+        auto *home = item(window->contentItem(), "viewpoint_home");
+        QVERIFY(home);
+        QVERIFY(QMetaObject::invokeMethod(home, "clicked"));
+        QObject *camera = window->findChild<QObject *>("camera3d");
+        QVERIFY(camera);
+        const QVector3D eye = camera->property("scenePosition").value<QVector3D>();
+        const QVector3D corner(4000, 0, -4500); // the farthest from the audience's left
+        QVERIFY2((corner - eye).length() > 10000, qPrintable(QString::number((corner - eye).length())));
+        QVERIFY2(camera->property("clipFar").toDouble() > (corner - eye).length(), qPrintable(camera->property("clipFar").toString()));
     }
 
     // The programmer floats over the 3D view: a click on it, on a color or

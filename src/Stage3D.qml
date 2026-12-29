@@ -907,6 +907,8 @@ Item {
         origin: orbit
         camera: camera
         panEnabled: true
+        // Else it cuts the view off 100 m away: a whole venue is seen from further.
+        automaticClipping: false
     }
 
     // A fixture is picked up and moved where it was grabbed: across, at its
