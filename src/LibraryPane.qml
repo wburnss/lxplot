@@ -498,6 +498,8 @@ Rectangle {
         LayersPanel {
             id: layers
             Layout.fillWidth: true
+            // Wide texts above stretch the column past the pane: its buttons stay in it.
+            Layout.maximumWidth: pane.width - 2 * parent.anchors.margins
             listHeight: uiSettings.layersHeight
         }
     }
