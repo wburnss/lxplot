@@ -22,11 +22,68 @@ jobs:
         with:
           version: '6.12.*'
           modules: 'qtquick3d qtshadertools qtquicktimeline'
-      - name: Dependencies
-        run: brew install libarchive pkg-config
       - name: Build and test
         run: packaging/macos/build.sh --test
       - uses: actions/upload-artifact@v4
         with:
           name: lxplot-${{ matrix.runner }}
           path: build-macos/LXPlot-*.dmg
+
+  # The disk image as someone installs it, on a Mac without Qt: every part of
+  # the app runs on the macOS it says, and a double-clicked plan opens.
+  open:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lxplot-macos-latest
+      - name: Install from the disk image
+        run: |
+          sw_vers
+          hdiutil attach LXPlot-*.dmg -nobrowse -mountpoint /tmp/dmg
+          cp -R /tmp/dmg/LXPlot.app /Applications/
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict /Applications/LXPlot.app
+      - name: Each part runs on the oldest macOS supported
+        run: |
+          app=/Applications/LXPlot.app
+          macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+          count=0 bad=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q Mach-O || continue
+            count=$((count + 1))
+            minos="$(vtool -arch arm64 -show-build "$f" | awk '$1 == "minos" || $1 == "version" { print $2; exit }')"
+            if [[ -z "$minos" || "$(printf '%s\n' "$minos" "$macos" | sort -V | tail -1)" != "$macos" ]]; then
+              echo "Needs macOS ${minos:-?}: $f"; bad=1
+            fi
+            if otool -arch arm64 -L "$f" | tail -n +2 | grep -E '/opt/homebrew|/usr/local|/Users/'; then
+              echo "Looks outside the app: $f"; bad=1
+            fi
+          done < <(find "$app" -type f -print0)
+          echo "$count binaries checked against macOS $macos"
+          [[ $count -gt 0 && $bad -eq 0 ]]
+      - name: Open a plan by its file
+        run: |
+          mkdir -p shots
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/LXPlot.app
+          open docs/demo.lxplot   # No app named: macOS picks LXPlot by the file's type.
+          sleep 20
+          screencapture -x shots/plan.png || true
+          pgrep -x LXPlot
+          # The plan opened is the first of the recent ones.
+          grep -rl demo.lxplot ~/Library/Preferences/lxplot
+      - name: Crash reports
+        if: failure()
+        run: cp ~/Library/Logs/DiagnosticReports/LXPlot* shots/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opened-${{ matrix.runner }}
+          path: shots
