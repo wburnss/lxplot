@@ -1,3 +1,4 @@
+#include <functional>
 #include <QBuffer>
 #include <QClipboard>
 #include <QDomDocument>
@@ -8783,15 +8784,28 @@ private slots:
                 plan->undo();
                 plan->undo();
             }
+            // Where a point of an item is once it stopped moving: a new row in the
+            // layers' list pushes the rest up a frame or more later.
+            const auto settled = [&](const QString &name, const std::function<QPointF(QQuickItem *)> &point) {
+                QPoint at(-1, -1);
+                for (int i = 0; i < 40; ++i) {
+                    auto *it = item(window->contentItem(), name);
+                    const QPoint now = it ? it->mapToScene(point(it)).toPoint() : QPoint(-1, -1);
+                    if (it && now == at)
+                        break;
+                    at = now;
+                    QTest::qWait(150);
+                }
+                return at;
+            };
             // Layers grouped from the panel: one eye for all, a click folds them.
             {
                 Plan *plan = backend.plan();
                 const qsizetype before = plan->layerList().size();
                 plan->addLayer("In a group");
                 const auto click = [&](const QString &name) {
-                    auto *at = item(window->contentItem(), name);
                     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                                      at->mapToScene(QPointF(at->width() / 2, at->height() / 2)).toPoint());
+                                      settled(name, [](QQuickItem *i) { return QPointF(i->width() / 2, i->height() / 2); }));
                 };
                 QTRY_VERIFY(item(window->contentItem(), "addLayerGroup"));
                 click("addLayerGroup");
@@ -8835,14 +8849,12 @@ private slots:
                     return QQmlProperty(label, "ToolTip." + property, qmlContext(label)).read();
                 };
                 const auto hover = [&](const QString &name) {
-                    auto *label = item(window->contentItem(), name);
-                    const QPoint at = label->mapToScene(QPointF(10, label->height() / 2)).toPoint();
+                    const QPoint at = settled(name, [](QQuickItem *i) { return QPointF(10, i->height() / 2); });
                     QTest::mouseMove(window, at + QPoint(3, 0));
                     QTest::mouseMove(window, at);
                 };
                 QTRY_VERIFY(item(window->contentItem(), last)->property("truncated").toBool());
                 QVERIFY(!tip(last, "visible").toBool());
-                QTest::qWait(200); // the list makes room for the new row, moving the others
                 hover(last);
                 QTRY_VERIFY(tip(last, "visible").toBool());
                 QCOMPARE(tip(last, "text").toString(), whole);
