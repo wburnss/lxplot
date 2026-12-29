@@ -847,7 +847,8 @@ ApplicationWindow {
                     id: libraryPane
                     Layout.preferredWidth: 290
                     Layout.fillHeight: true
-                    onPlaceRequested: { win.mode = 0; win.tool = "place" }
+                    // In the view shown: the plan, an elevation, the four views or 3D.
+                    onPlaceRequested: { if (win.mode !== 2 && win.mode !== 4) win.mode = 0; win.tool = "place" }
                     onShareRequested: shareDialog.open()
                 }
                 Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: win.line }
@@ -4595,6 +4596,7 @@ ApplicationWindow {
                     { keys: "Alt+click", action: qsTr("Pick one thing out of its group") },
                     { keys: "Ctrl+click", action: qsTr("In a group looked through (Alt+click, Alt+G): adds what is in it, one by one") },
                     { keys: "Alt / AltGr", action: qsTr("Hanging or dropping a fixture: on the chord under the pointer, a square truss's top one") },
+                    { keys: "Alt / AltGr", action: qsTr("In an elevation or in 3D: on the chord behind the nearest one, a tower's too") },
                     { keys: qsTr("Drag a label"), action: qsTr("Move a pipe's name, a fixture's ID or its patch off its place") },
                     { keys: "Esc", action: qsTr("Back to selecting") },
                     { keys: "Del", action: qsTr("Delete") },

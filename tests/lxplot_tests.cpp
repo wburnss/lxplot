@@ -1894,6 +1894,63 @@ private slots:
         QVERIFY(!Cad::readDxf("hello", &back, &error));
     }
 
+    // A 3D model's blocks: a truss drawn standing up (its length its z), laid
+    // down by its insert's extrusion, shows its length and stands where it is.
+    void readsTiltedBlocksFromAbove() {
+        QByteArray dxf;
+        auto g = [&dxf](int code, const QByteArray &value) { dxf += QByteArray::number(code) + "\n" + value + "\n"; };
+        auto insert = [&](const QByteArray &block, const QList<QByteArray> &at, const QList<QByteArray> &normal) {
+            g(0, "INSERT");
+            g(8, "0");
+            g(2, block);
+            for (int i = 0; i < 3; ++i)
+                g(10 + 10 * i, at[i]);
+            for (int i = 0; i < 3; ++i)
+                g(210 + 10 * i, normal[i]);
+        };
+        g(0, "SECTION");
+        g(2, "BLOCKS");
+        g(0, "BLOCK");
+        g(2, "TRUSS");
+        g(10, "0");
+        g(20, "0");
+        g(30, "1"); // its base, one up
+        g(0, "LINE");
+        g(8, "0");
+        for (const auto &[code, value] : {std::pair<int, const char *>{10, "0"}, {20, "0"}, {30, "1"}, {11, "0.5"}, {21, "0"}, {31, "4"}})
+            g(code, value);
+        g(0, "ENDBLK");
+        g(0, "BLOCK");
+        g(2, "PAIR");
+        insert("TRUSS", {"0", "0", "0"}, {"0", "0", "1"});
+        insert("TRUSS", {"0", "2", "0"}, {"0", "0", "1"});
+        g(0, "ENDBLK");
+        g(0, "ENDSEC");
+        g(0, "SECTION");
+        g(2, "ENTITIES");
+        insert("TRUSS", {"5", "6", "7"}, {"0", "0", "1"});  // standing
+        insert("TRUSS", {"5", "6", "7"}, {"1", "0", "0"});  // along x: its own axes are y, z, x
+        insert("TRUSS", {"5", "6", "20"}, {"1", "0", "0"}); // the same, further
+        insert("PAIR", {"5", "6", "7"}, {"1", "0", "0"});   // in a block itself tilted
+        g(0, "ENDSEC");
+        g(0, "EOF");
+        CadDrawing d;
+        QString error;
+        QVERIFY2(Cad::readDxf(dxf, &d, &error), qPrintable(error));
+        const QList<QLineF> expected{{5, 6, 5.5, 6}, {7, 5, 10, 5.5}, {20, 5, 23, 5.5}, {7, 5, 10, 5.5}, {7, 5, 10, 5.5}};
+        CadDrawing back;
+        QVERIFY(CadDrawing::unpack(d.pack(), &back));
+        for (const CadDrawing &drawing : {d, back}) {
+            QCOMPARE(drawing.paths.size(), expected.size());
+            for (int i = 0; i < expected.size(); ++i) {
+                QVERIFY(QLineF(drawing.paths[i].points.first(), expected[i].p1()).length() < 1e-5);
+                QVERIFY(QLineF(drawing.paths[i].points.last(), expected[i].p2()).length() < 1e-5);
+            }
+        }
+        // Read once for each way it is tilted: the model space, TRUSS twice, PAIR.
+        QCOMPARE(d.blocks.size(), 4);
+    }
+
     void sectionStandsInTheRoom() {
         const QByteArray dxf = sectionDxf();
         CadDrawing d;
@@ -4184,6 +4241,177 @@ private slots:
         t.plan.endMove();
         QVERIFY(std::abs(t.plan.fixtures().first().z - z[0]) < 1);
         QVERIFY(!t.plan.fixtures().first().standing);
+    }
+
+    void aFixtureHangsOnATowersChordFromAnyView() {
+        Fixture_ t;
+        const QString type = "Acme@Probe@1.gdtf";
+        const QString tower = t.plan.addPipeInView("front", -3000, 0, -3000, 6000, "asd-sz290");
+        const Pipe p = *t.plan.pipe(tower);
+        QVERIFY(Plan::isTower(p));
+        const QList<Plan::Chord> chords = Plan::chordsOf(p);
+        QCOMPARE(chords.size(), 4);
+        const double radius = TrussModel::find("asd-sz290")->chord / 2, reach = radius + Plan::kClampDrop;
+        const auto last = [&]() -> const Fixture & { return t.plan.fixtures().last(); };
+        const auto on = [&] { return chords[t.plan.chordOf(last())].at(0.5); };
+        const auto beam = [&] { return last().orientation().rotatedVector(QVector3D(0, 0, -1)); };
+
+        // From the front, on the right hand chord: the nearest the audience, the
+        // fixture before it, its beam to the audience. With Alt, the one behind.
+        const double x = -3000 + 120;
+        t.plan.addFixtureInView("front", type, "Basic", x, 2500, 60);
+        QCOMPARE(last().pipe, tower);
+        QCOMPARE(last().z, 2500.0);
+        QVERIFY(on().y() < 0 && on().x() > -3000);
+        QVERIFY(std::abs(last().pos.y() - (on().y() - reach)) < 0.5);
+        QVERIFY(std::abs(last().pos.x() - on().x()) < 0.5);
+        QVERIFY((beam() - QVector3D(0, -1, 0)).length() < 1e-3f);
+        const QVariantMap behind = t.plan.hangingInView("front", x, 2500, 60, true);
+        QVERIFY(behind.value("y").toDouble() > 0);
+        QCOMPARE(behind.value("line").toList().size(), 2);
+        // One step to undo.
+        t.plan.undo();
+        QCOMPARE(t.plan.fixtures().size(), 0);
+
+        // From each elevation, before the chord clicked as that view sees it.
+        const QList<QPair<QString, QVector3D>> views{{"front", {0, -1, 0}}, {"back", {0, 1, 0}}, {"side", {1, 0, 0}}, {"sideLeft", {-1, 0, 0}}};
+        for (const auto &[view, toward] : views) {
+            const QPointF at = Plan::project(view, chords[0].at(0.4));
+            QVERIFY(!t.plan.addFixtureInView(view, type, "Basic", at.x(), at.y(), 60).isEmpty());
+            QVERIFY2((beam() - toward).length() < 1e-3f, qPrintable(view));
+            QCOMPARE(last().pipe, tower);
+        }
+        // Nothing there: nothing hung. On the floor: put down.
+        QVERIFY(t.plan.addFixtureInView("front", type, "Basic", 2000, 3000, 60).isEmpty());
+        QVERIFY(!t.plan.addFixtureInView("front", type, "Basic", 2000, 10, 60).isEmpty());
+        QVERIFY(last().standing);
+        QCOMPARE(last().pos, QPointF(2000, 0));
+
+        // In 3D, seen from the audience: the chord nearest where the ray meets it.
+        t.plan.addFixtureAt(type, "Basic", tower, chords[2].at(0.5) + QVector3D(0, -20, 0), QVector3D(0, -1, 0));
+        QCOMPARE(t.plan.chordOf(last()), 2);
+        // And from above, on the chord clicked, on its nearest side.
+        t.plan.addFixture(type, "Basic", chords[1].a.x(), chords[1].a.y());
+        QCOMPARE(last().pipe, tower);
+        QCOMPARE(t.plan.chordOf(last()), 1);
+
+        // Its chord picked in the inspector, at the same height, then its other side.
+        t.plan.setSelected("z", 3000);
+        QCOMPARE(t.plan.selectionInfo().value("chords").toStringList().size(), 4);
+        QStringList labels = t.plan.selectionInfo().value("chords").toStringList();
+        QCOMPARE(labels.removeDuplicates(), 0);
+        for (int i = 0; i < 4; ++i) {
+            t.plan.setSelected("chord", i);
+            QCOMPARE(t.plan.selectionInfo().value("chord").toInt(), i);
+            QCOMPARE(last().z, 3000.0);
+            const QVector3D before = beam();
+            t.plan.setSelected("chordFace", true);
+            QCOMPARE(t.plan.chordOf(last()), i);
+            QVERIFY(std::abs(QVector3D::dotProduct(before, beam())) < 1e-3f);
+            // Its base stays against the chord: the beam straight out from it.
+            const QVector3D off = QVector3D(float(last().pos.x()), float(last().pos.y()), 3000) - chords[i].at(chords[i].alongAt(3000));
+            QVERIFY(std::abs(off.length() - reach) < 0.5);
+            QVERIFY(QVector3D::dotProduct(off.normalized(), beam()) > 0.999f);
+        }
+        // Up and down it by the arrows, and never past its top.
+        t.plan.nudgeSelectionInView("front", 0, 500);
+        QCOMPARE(last().pipe, tower);
+        QCOMPARE(last().z, 3500.0);
+        t.plan.nudgeSelectionInView("front", 0, 9000);
+        QCOMPARE(last().pipe, tower);
+        QVERIFY(last().z < 6200);
+        // Saved and read back on the same chord.
+        const int chord = t.plan.chordOf(last());
+        Plan again(&t.library);
+        QVERIFY(again.fromJson(t.plan.toJson()));
+        QCOMPARE(again.chordOf(again.fixtures().last()), chord);
+        // The tower moved: they go with it.
+        const QPointF was = last().pos;
+        t.plan.select(tower);
+        t.plan.nudgeSelection(1000, 0);
+        QCOMPARE(last().pos, was + QPointF(1000, 0));
+        QCOMPARE(last().pipe, tower);
+    }
+
+    void aFixtureIsDraggedOntoATowerAndOff() {
+        Fixture_ t;
+        const QString truss = t.plan.addPipe(-1000, 0, 5000, 0, 6000);
+        const QString tower = t.plan.addPipeInView("front", -3000, 0, -3000, 6000, "asd-sz290");
+        const QString uuid = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", 1000, 0);
+        const auto f = [&]() -> const Fixture & { return t.plan.fixtures().first(); };
+        const Fixture start = f();
+        QCOMPARE(start.pipe, truss);
+        const auto drag = [&](double du, double dv, double tolerance) {
+            t.plan.dragSelectionInView("front", du, dv, start.pos.x() + du, start.z + dv, tolerance);
+        };
+        t.plan.beginMove();
+        // Along its pipe: still on it. Over the tower: on it at once; on past it: free.
+        drag(500, 20, 60);
+        QCOMPARE(f().pipe, truss);
+        QCOMPARE(f().z, start.z);
+        drag(-3880, -3000, 60);
+        QCOMPARE(f().pipe, tower);
+        QCOMPARE(f().roll, 90.0);
+        drag(-2500, -3000, 60);
+        QVERIFY(f().pipe.isEmpty());
+        QCOMPARE(f().roll, 0.0);
+        drag(-3880, -3000, 0); // Shift, or no magnet
+        QVERIFY(f().pipe.isEmpty());
+        drag(-3880, -3000, 60);
+        t.plan.endMove();
+        QCOMPARE(f().pipe, tower);
+        QCOMPARE(f().z, start.z - 3000);
+        // One step to undo.
+        t.plan.undo();
+        QCOMPARE(f().pipe, truss);
+        QCOMPARE(f().roll, 0.0);
+        t.plan.redo();
+        // Tipped by hand, then along the tower: aimed as it was.
+        t.plan.select(uuid);
+        t.plan.setSelected("tilt", 20);
+        const double z = f().z;
+        t.plan.beginMove();
+        t.plan.dragSelectionInView("front", 0, 400, f().pos.x(), z + 400, 60);
+        t.plan.endMove();
+        QCOMPARE(f().pipe, tower);
+        QCOMPARE(f().z, z + 400);
+        QCOMPARE(f().tilt, 20.0);
+        // Back under the pipe on the plan: hung plainly again.
+        t.plan.beginMove();
+        t.plan.moveSelectionBy(3000 - f().pos.x(), -f().pos.y());
+        t.plan.endMove();
+        QCOMPARE(f().pipe, truss);
+        QCOMPARE(f().roll, 0.0);
+        QCOMPARE(f().z, start.z);
+        // In 3D onto the tower, and back where it set off once the pointer leaves it.
+        t.plan.beginMove();
+        QVERIFY(t.plan.holdSelectionAt(tower, QVector3D(-3000, -145, 2000), QVector3D(0, -1, 0)));
+        QCOMPARE(f().pipe, tower);
+        QVERIFY(!t.plan.holdSelectionAt(QString(), {}, QVector3D(0, 0, 1)));
+        QCOMPARE(f().pipe, truss);
+        QVERIFY(t.plan.holdSelectionAt(tower, QVector3D(-3000, -145, 2000), QVector3D(0, -1, 0)));
+        t.plan.endMove();
+        QCOMPARE(f().pipe, tower);
+        QCOMPARE(f().z, 2000.0);
+    }
+
+    void severalSpreadUpATower() {
+        Fixture_ t;
+        const QString tower = t.plan.addPipeInView("front", 0, 0, 0, 6000, "asd-sz290");
+        const double x = Plan::chordsOf(*t.plan.pipe(tower))[0].a.x();
+        QStringList ids;
+        for (double z : {1000.0, 1500.0, 2000.0})
+            ids << t.plan.addFixtureInView("front", "Acme@Probe@1.gdtf", "Basic", x, z, 60);
+        t.plan.clearSelection();
+        for (const QString &id : ids)
+            t.plan.select(id, true);
+        t.plan.distributeSelection();
+        QList<double> z;
+        for (const Fixture &f : t.plan.fixtures()) {
+            QCOMPARE(f.pipe, tower);
+            z << f.z;
+        }
+        QVERIFY(std::abs(z[1] - z[0] - 2000) < 1 && std::abs(z[2] - z[1] - 2000) < 1);
     }
 
     void aTiltedTrianglesBackChordStillHangs() {
@@ -6660,6 +6888,127 @@ private slots:
             }
         }
         plan->clearSelection();
+    }
+
+    void fixturesGoOnATowerByHand() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        auto *library = new Library(dir.path() + "/library");
+        Backend backend(new FakePicker, library);
+        library->loadNow(writeGdtf(library->folder()));
+        qmlRegisterType<PlanView>("Lxplot", 1, 0, "PlanView");
+        qmlRegisterType<SheetView>("Lxplot", 1, 0, "SheetView");
+        qmlRegisterType<TrussGeometry>("Lxplot", 1, 0, "TrussGeometry");
+        qmlRegisterType<DrapeGeometry>("Lxplot", 1, 0, "DrapeGeometry");
+        qmlRegisterType<PrismGeometry>("Lxplot", 1, 0, "PrismGeometry");
+        qmlRegisterType<DetailGeometry>("Lxplot", 1, 0, "DetailGeometry");
+        qmlRegisterType<PropLook>("Lxplot", 1, 0, "PropLook");
+        qmlRegisterType<UnderlayGeometry>("Lxplot", 1, 0, "UnderlayGeometry");
+        qmlRegisterUncreatableType<Plan>("Lxplot", 1, 0, "Plan", "owned by the backend");
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        Plan *plan = backend.plan();
+        const QString tower = plan->addPipeInView("front", -2000, 0, -2000, 5000, "asd-sc390");
+        plan->addPipe(-1500, 0, 4000, 0, 5000);
+        const QList<Plan::Chord> chords = Plan::chordsOf(*plan->pipe(tower));
+        plan->clearSelection();
+        window->setProperty("placeType", "Acme@Probe@1.gdtf");
+        window->setProperty("placeMode", "Basic");
+        const int apart = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50;
+        const auto shot = [&](const QString &name) {
+            if (!qEnvironmentVariableIsEmpty("LXPLOT_SHOTS"))
+                window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/" + name);
+        };
+
+        // The front elevation alone: the chord under the pointer shows, a click hangs on it.
+        window->setProperty("plotView", "front");
+        window->setProperty("mode", 0);
+        window->setProperty("tool", "place");
+        auto *front = item(window->contentItem(), "soloView");
+        QTRY_VERIFY(front && front->isVisible());
+        QTest::qWait(400);
+        const auto at = [&](const QPointF &p) {
+            QPointF v;
+            QMetaObject::invokeMethod(front, "toView", Q_RETURN_ARG(QPointF, v), Q_ARG(double, p.x()), Q_ARG(double, p.y()));
+            return front->mapToScene(v).toPoint();
+        };
+        const int left = chords[0].at(0.5).x() < -2000 ? 0 : 1;
+        const QPoint onChord = at(Plan::project("front", chords[left].at(0.5)));
+        QTest::mouseMove(window, onChord + QPoint(0, 5));
+        QTest::mouseMove(window, onChord);
+        QCOMPARE(front->property("outline").toList().size(), 2);
+        shot("tower-hover.png");
+        QTest::mouseClick(window, Qt::LeftButton, {}, onChord);
+        QCOMPARE(plan->fixtureCount(), 1);
+        QCOMPARE(plan->fixtures()[0].pipe, tower);
+        QVERIFY(plan->fixtures()[0].pos.y() < chords[left].a.y());
+        QTest::qWait(apart);
+        // Alt: on the rear chord behind it.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::AltModifier, onChord + QPoint(0, 60));
+        QCOMPARE(plan->fixtureCount(), 2);
+        QCOMPARE(plan->fixtures()[1].pipe, tower);
+        QVERIFY(plan->chordOf(plan->fixtures()[1]) != plan->chordOf(plan->fixtures()[0]));
+        // Its chord in the inspector.
+        window->setProperty("tool", "select");
+        QVERIFY(front->property("outline").toList().isEmpty());
+        QTest::qWait(apart);
+        auto *chord = item(window->contentItem(), "fixtureChord");
+        QVERIFY(chord && chord->isVisible());
+        QCOMPARE(chord->property("count").toInt(), 4);
+        QCOMPARE(chord->property("currentIndex").toInt(), plan->chordOf(plan->fixtures()[1]));
+        shot("tower-front.png");
+
+        // In 3D, a click on the tower, then one dragged from the pipe onto it.
+        if (!QSGRendererInterface::isApiRhiBased(window->rendererInterface()->graphicsApi()))
+            QSKIP("no GPU-backed window here for the 3D part: run it with a display");
+        window->setProperty("mode", 2);
+        auto *view3d = item(window->contentItem(), "view3d");
+        QTRY_VERIFY(view3d && view3d->isVisible());
+        QTest::qWait(600);
+        window->grabWindow(); // picking works on what was last rendered
+        const auto screenOf = [&](const QVector3D &p) {
+            QVector3D v;
+            QMetaObject::invokeMethod(view3d, "mapFrom3DScene", Q_RETURN_ARG(QVector3D, v),
+                                      Q_ARG(QVector3D, QVector3D(p.x() / 10, p.z() / 10, -p.y() / 10)));
+            return view3d->mapToScene(QPointF(v.x(), v.y())).toPoint();
+        };
+        int nearest = 0;
+        for (int i = 1; i < 4; ++i) // seen from the audience, on its left hand side or right
+            if (chords[i].a.y() < 0 && chords[i].a.x() > chords[nearest].a.x() - 1)
+                nearest = i;
+        window->setProperty("tool", "place");
+        QTest::mouseMove(window, screenOf(chords[nearest].at(0.7)) + QPoint(2, 0));
+        QTest::mouseMove(window, screenOf(chords[nearest].at(0.7)));
+        QTest::qWait(100);
+        shot("tower-3d-hover.png");
+        QTest::mouseClick(window, Qt::LeftButton, {}, screenOf(chords[nearest].at(0.7)));
+        QCOMPARE(plan->fixtureCount(), 3);
+        QCOMPARE(plan->fixtures()[2].pipe, tower);
+        QCOMPARE(plan->chordOf(plan->fixtures()[2]), nearest);
+        window->setProperty("tool", "select");
+        plan->addFixture("Acme@Probe@1.gdtf", "Basic", 1500, 0);
+        const Fixture hung = plan->fixtures()[3];
+        QVERIFY(hung.pipe != tower);
+        plan->clearSelection();
+        QTest::qWait(apart);
+        window->grabWindow();
+        const QPoint from = screenOf(QVector3D(float(hung.pos.x()), float(hung.pos.y()), float(hung.z - 120)));
+        const QPoint to = screenOf(chords[nearest].at(0.3));
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(window, from + (to - from) * i / 8);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+        QCOMPARE(plan->fixtures()[3].pipe, tower);
+        QCOMPARE(plan->chordOf(plan->fixtures()[3]), nearest);
+        QTest::qWait(300);
+        shot("tower-3d.png");
     }
 
     void stageDragsFixtures() {

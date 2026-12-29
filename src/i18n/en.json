@@ -1171,5 +1171,18 @@
   "%Ln subs left out: more than one frame takes": {
     "one": "%Ln sub left out: more than one frame takes",
     "other": "%Ln subs left out: more than one frame takes"
-  }
+  },
+  "Click on a truss, a tower or a pipe to hang it there, or on the floor": "Click on a truss, a tower or a pipe to hang it there, or on the floor",
+  "%1 · %2 chord · Alt: the one behind": "%1 · %2 chord · Alt: the one behind",
+  "In an elevation or in 3D: on the chord behind the nearest one, a tower's too": "In an elevation or in 3D: on the chord behind the nearest one, a tower's too",
+  "Chord": "Chord",
+  "Other side": "Other side",
+  "Held off the chord's next side, out of the tower": "Held off the chord's next side, out of the tower",
+  "top": "top",
+  "bottom": "bottom",
+  "downstage": "downstage",
+  "upstage": "upstage",
+  "audience's left": "audience's left",
+  "audience's right": "audience's right",
+  "middle": "middle"
 }

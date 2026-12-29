@@ -1218,5 +1218,18 @@
     "one": "%Ln sub laissé de côté : plus qu'un bumper n'en porte",
     "many": "%Ln de subs laissés de côté : plus qu'un bumper n'en porte",
     "other": "%Ln subs laissés de côté : plus qu'un bumper n'en porte"
-  }
+  },
+  "Click on a truss, a tower or a pipe to hang it there, or on the floor": "Cliquer sur un pont, une tour ou un tube pour l'y accrocher, ou au sol",
+  "%1 · %2 chord · Alt: the one behind": "%1 · membrure %2 · Alt : celle de derrière",
+  "In an elevation or in 3D: on the chord behind the nearest one, a tower's too": "En élévation ou en 3D : sur la membrure derrière la plus proche, celle d'une tour aussi",
+  "Chord": "Membrure",
+  "Other side": "Autre côté",
+  "Held off the chord's next side, out of the tower": "Tenu sur le côté suivant de la membrure, à l'extérieur de la tour",
+  "top": "haute",
+  "bottom": "basse",
+  "downstage": "face",
+  "upstage": "lointain",
+  "audience's left": "jardin",
+  "audience's right": "cour",
+  "middle": "centrale"
 }

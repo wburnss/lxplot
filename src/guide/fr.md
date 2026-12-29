@@ -37,6 +37,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 
 - Choisis un type dans la bibliothèque, puis **Espace** l'accroche sous le pointeur : sur la perche ou la membrure de truss à cet endroit, ou posé au sol à l'écart.
 - Avec **Alt** (ou **AltGr**), le projecteur va sur la membrure sous le pointeur, celle du haut sur un truss carré.
+- Il s'accroche aussi dans les vues de face, de dos et de côté, et en 3D : clique la membrure. Sur une **tour**, son embase va contre le tube et son faisceau vers l'extérieur ; dans l'inspecteur, **Membrure** choisit laquelle et **Autre côté** la face. **Alt** prend la membrure derrière la plus proche.
 - Un projecteur glissé se déplace le long de sa perche, sur une autre ou au sol. En 3D on le glisse aussi ; **Maj** le monte et le descend.
 - L'inspecteur règle son mode, son nom, son Fixture ID, son unité, son univers et son adresse, sa couleur, sa gélatine et son usage, sa position exacte et son orientation.
 - **Copier, couper, coller** (Ctrl+C, Ctrl+X, Ctrl+V) emportent les perches avec leurs projecteurs. Les copies arrivent sous le pointeur, sans numéro ni patch.
