@@ -407,7 +407,7 @@ void Plan::drawSketch3d(QPainter *painter, const QRectF &area, double dpmm, cons
             // Its body tilted on its yoke, or the whole of it.
             const FixturePose pose = poseOf(f, type);
             const QQuaternion q = pose.frame;
-            const QVector3D origin(float(f.pos.x()), float(f.pos.y()), float(f.z));
+            const QVector3D origin = f.origin();
             auto world = [&](const QVector3D &local) { return origin + q.rotatedVector(local * 1000); };
             bool drawn = false;
             // Each part's model where the file has one (glTF's Y up is GDTF's Z), else its box.

@@ -776,6 +776,20 @@ Rectangle {
                         onCommitted: (t) => { const n = inspector.parseNumber(t); if (!isNaN(n)) plan.setSelected("roll", n) }
                     }
                 }
+                // Out from under its pipe, clamp and all.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: inspector.info.swings === true
+                    InspectorField {
+                        objectName: "fixtureSwing"
+                        Layout.fillWidth: true
+                        label: qsTr("Swung about its pipe (toward the stage)")
+                        suffix: "°"
+                        numeric: true
+                        value: inspector.asText(inspector.info.swing)
+                        onCommitted: (t) => { const n = inspector.parseNumber(t); if (!isNaN(n)) plan.setSelected("swing", n) }
+                    }
+                }
                 CheckBox {
                     objectName: "fixtureStanding"
                     text: qsTr("On the floor, the beam up")

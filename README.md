@@ -71,6 +71,7 @@ The gear (⚙) at the top right, or F1, opens the user guide inside the app, in 
 | Ctrl+D | Duplicate |
 | R, Shift+R | Rotate 90° (tapes turn about their 0) |
 | Alt + scroll | Turn freely, a degree at a time on a trackpad or 15° a wheel notch; Shift for 15° steps |
+| Alt + scroll in 3D | Swing the selected fixtures about the pipe they hang on; with Ctrl, about the vertical (AltGr works as Alt everywhere) |
 | R held + wheel | The same with a mouse (a touchpad is switched off while a letter key is held) |
 | Arrows | Move the selection 10 cm; with Shift, 1 m; with Alt, 1 cm (in the front and side views, up and down move it in height) |
 | D | Spread the selected fixtures along their pipe |

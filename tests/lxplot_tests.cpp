@@ -4562,6 +4562,96 @@ private slots:
         QCOMPARE(f().z, 2000.0);
     }
 
+    void fixturesTurnOnTheirPipe() {
+        Fixture_ t;
+        // Two pipes drawn from opposite ends: the same way round on both.
+        t.plan.addPipe(-3000, 0, 3000, 0, 6000);
+        t.plan.addPipe(3000, 4000, -3000, 4000, 6000);
+        const QString one = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", -1000, 0);
+        const QString two = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", 1000, 4000);
+        const QString loose = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", 0, 9000);
+        const auto f = [&](const QString &id) {
+            for (const Fixture &x : t.plan.fixtures())
+                if (x.uuid == id)
+                    return x;
+            return Fixture();
+        };
+        const auto down = [&](const QString &id) { return f(id).orientation().rotatedVector(QVector3D(0, 0, -1)); };
+        const Fixture was = f(one);
+        QVERIFY(!was.pipe.isEmpty());
+        QVERIFY(f(loose).pipe.isEmpty());
+        const double looseWas = f(loose).rotation;
+        t.plan.clearSelection();
+        for (const QString &id : {one, two, loose})
+            t.plan.select(id, true);
+        t.plan.beginTurn("pipe");
+        t.plan.turnBy(10);
+        t.plan.turnBy(30); // the total, not on top of the first
+        t.plan.endTurn();
+        for (const QString &id : {one, two}) {
+            // Off the vertical by 30°, square to the pipe, still on it.
+            QVERIFY2(std::abs(down(id).z() + std::cos(qDegreesToRadians(30.0))) < 1e-3, qPrintable(id));
+            QVERIFY(std::abs(down(id).x()) < 1e-3);
+        }
+        // Each toward the plan's 0: the one at y = 0 over it upstage, the one at 4 m down.
+        QVERIFY(down(one).y() > 0.4 && down(two).y() < -0.4);
+        // Clamp and all, about the tube's middle, 104 mm over where it hangs.
+        const QVector3D tube(float(was.pos.x()), float(was.pos.y()), float(was.z + 104));
+        QVERIFY(std::abs((f(one).origin() - tube).length() - 104) < 0.05);
+        QVERIFY((f(one).origin() - tube - down(one) * 104).length() < 0.05);
+        // Saved; gone from its pipe, plumb again.
+        Plan copy(&t.library);
+        QVERIFY(copy.fromJson(t.plan.toJson()));
+        QVERIFY((copy.fixtures().first().origin() - f(one).origin()).length() < 0.01);
+        QCOMPARE(f(one).pipe, was.pipe);
+        QCOMPARE(f(one).pos, was.pos);
+        QCOMPARE(f(one).z, was.z);
+        // Hung on nothing: about the vertical.
+        QCOMPARE(f(loose).rotation, std::fmod(looseWas + 30, 360));
+        t.plan.undo();
+        QVERIFY((down(one) - QVector3D(0, 0, -1)).length() < 1e-3);
+    }
+
+    void aProfileSwingsOutYokeAndAll() {
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        library.addMissing(":/conventional");
+        Plan plan(&library);
+        const QString profile = "Generic@Profile_714@Rig_Plan_1.gdtf";
+        library.loadNow(library.folder() + "/" + profile);
+        QVERIFY(library.type(profile) && library.type(profile)->tiltJoint > 0);
+        plan.addPipe(-3000, 0, 3000, 0, 6000);
+        const QString id = plan.addFixture(profile, library.type(profile)->modes.first().name, 0, 0);
+        QVERIFY(!id.isEmpty());
+        // Whichever way it faces: panned and tilted as it was, swung whole.
+        for (double pan : {0.0, 144.0, 211.0}) {
+            plan.setSelected("rotation", pan);
+            const Fixture was = plan.fixtures().first();
+            plan.beginTurn("pipe");
+            plan.turnBy(20);
+            plan.endTurn();
+            const Fixture is = plan.fixtures().first();
+            QCOMPARE(is.rotation, was.rotation);
+            QCOMPARE(is.tilt, was.tilt);
+            QCOMPARE(is.swing, 20.0);
+            // Its yoke goes out with it.
+            const QQuaternion out = QQuaternion::fromAxisAndAngle(1, 0, 0, 20);
+            QVERIFY((Plan::poseOf(is, library.type(profile)).frame.rotatedVector(QVector3D(0, 0, -1))
+                     - out.rotatedVector(QVector3D(0, 0, -1))).length() < 1e-3);
+            plan.setSelected("swing", 0);
+            QVERIFY((plan.fixtures().first().origin() - was.origin()).length() < 0.01);
+            plan.undo();
+            // Seen from the side, the pipe end on: round it too.
+            plan.beginTurn("side");
+            plan.turnBy(10);
+            plan.endTurn();
+            QCOMPARE(std::abs(plan.fixtures().first().swing - 20), 10.0);
+            QCOMPARE(plan.fixtures().first().tilt, was.tilt);
+            plan.undo();
+            plan.undo();
+        }
+    }
+
     void severalSpreadUpATower() {
         Fixture_ t;
         const QString tower = t.plan.addPipeInView("front", 0, 0, 0, 6000, "asd-sz290");
@@ -8587,6 +8677,15 @@ private slots:
             }
             QTest::keyRelease(window, Qt::Key_Alt);
             QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90 + 30 + 10, 360));
+            // And AltGr.
+            QTest::keyPress(window, Qt::Key_AltGr);
+            {
+                QWheelEvent wheel(at, window->mapToGlobal(at), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(window, &wheel);
+            }
+            QTest::keyRelease(window, Qt::Key_AltGr);
+            QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90 + 30 + 10 + 15, 360));
+            p->undo();
             p->undo();
             p->undo();
             QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90, 360));
@@ -8629,6 +8728,49 @@ private slots:
         QTest::keyClick(window, Qt::Key_3);
         QCOMPARE(window->property("mode").toInt(), 2);
         QTRY_VERIFY(stage->property("item").value<QObject *>());
+        // Alt and the wheel swing the selected fixture about its pipe, AltGr too;
+        // with Ctrl, about the vertical; without, the view zooms.
+        {
+            Plan *p = backend.plan();
+            auto *grab = item(stage, "fixtureGrab");
+            QVERIFY(grab);
+            p->select(p->fixtures().first().uuid);
+            QVERIFY(!p->fixtures().first().pipe.isEmpty());
+            const Fixture start = p->fixtures().first();
+            const QPointF at = grab->mapToScene(QPointF(grab->width() / 2, grab->height() / 2));
+            const auto scroll = [&](Qt::KeyboardModifiers mods) {
+                QWheelEvent wheel(at, window->mapToGlobal(at), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(window, &wheel);
+            };
+            const auto off = [&] { // degrees from where it began
+                const QQuaternion d = p->fixtures().first().orientation() * start.orientation().inverted();
+                return qRadiansToDegrees(2 * std::acos(std::min(1.0, std::abs(double(d.normalized().scalar())))));
+            };
+            scroll(Qt::NoModifier);
+            QVERIFY(off() < 0.1);
+            scroll(Qt::AltModifier);
+            scroll(Qt::AltModifier);
+            QVERIFY(grab->property("turned").toBool());
+            QTest::keyRelease(window, Qt::Key_Alt);
+            QVERIFY(!grab->property("turned").toBool());
+            QVERIFY2(std::abs(off() - 30) < 0.1, qPrintable(QString::number(off())));
+            QCOMPARE(p->fixtures().first().rotation, start.rotation);
+            p->undo();
+            QVERIFY(off() < 0.1);
+            // AltGr, which comes with no modifier of its own.
+            QTest::keyPress(window, Qt::Key_AltGr);
+            scroll(Qt::NoModifier);
+            QTest::keyRelease(window, Qt::Key_AltGr);
+            QVERIFY(std::abs(off() - 15) < 0.1);
+            p->undo();
+            scroll(Qt::NoModifier);
+            QVERIFY(off() < 0.1);
+            scroll(Qt::AltModifier | Qt::ControlModifier);
+            QTest::keyRelease(window, Qt::Key_Alt);
+            QCOMPARE(p->fixtures().first().rotation, std::fmod(start.rotation + 15, 360));
+            p->undo();
+            p->clearSelection();
+        }
         // The beams show only while simulating.
         QVERIFY(!window->property("showBeams").toBool());
         backend.simulator()->setActive(true);

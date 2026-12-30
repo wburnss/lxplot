@@ -312,6 +312,17 @@ struct Fixture {
     double rotation = 0; // degrees, counter-clockwise from above
     // Then tipped about its own X (left-right) and Y (front-back) axes, degrees.
     double tilt = 0, roll = 0;
+    // Swung out about the pipe it hangs on, clamp and all, degrees; `pos` and
+    // `z` stay where it would hang plumb. The pipe's direction (right hand
+    // round it), and how far under the tube's middle the fixture's 0 is, mm.
+    double swing = 0;
+    QVector3D swingAxis = {1, 0, 0};
+    double swingArm = 104;
+    QQuaternion swung() const { return swing == 0 ? QQuaternion() : QQuaternion::fromAxisAndAngle(swingAxis, float(swing)); }
+    // Where its own 0 really is, swung out or not.
+    QVector3D origin() const;
+    // Turned with the whole of what it hangs on.
+    void turnWith(const QQuaternion &turn);
     // On the floor or a deck, the right way up: its base under it, the beam up.
     // (GDTF draws a fixture hanging, the beam down.)
     bool standing = false;
@@ -1070,6 +1081,8 @@ public:
     // Its axis's slope in `view`, or nothing when it has none there (seen end on).
     QVariant axisAngle(const QString &view) const;
     // Turning by hand: begin once, turn by the total angle since then, end once.
+    // In "pipe", each selected fixture turns about the pipe it hangs on (the
+    // vertical for a loose one); with anything else selected, as in "top".
     Q_INVOKABLE void beginTurn(const QString &view = QStringLiteral("top"));
     Q_INVOKABLE void turnBy(double degrees);
     Q_INVOKABLE void endTurn();
@@ -1748,7 +1761,15 @@ private:
     QList<Fixture> m_turnFixtures;
     QList<Tape> m_turnTapes;
     QString m_turnView;
-    void applyTurn(double degrees, const QString &view);
+    // Swings a fixture about its pipe, toward the stage's 0 when positive; the
+    // vertical when nothing level holds it.
+    void turnOnPipe(Fixture &f, double degrees) const;
+    // The pipe it can swing about: a run it hangs under. Else null.
+    const Pipe *swingPipe(const Fixture &f) const;
+    // Its swing's axis and arm, from its pipe as it is now; none left without one.
+    void settleSwing(Fixture &f) const;
+    // `swing`: a fixture on a pipe seen end on goes round it, rather than turn where it is.
+    void applyTurn(double degrees, const QString &view, bool swing = false);
     // The middle of what is selected, with what hangs on it, in 3D (mm).
     QVector3D selectionPivot() const;
     QHash<QString, double> m_movePipeZ, m_moveBase;

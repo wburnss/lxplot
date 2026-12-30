@@ -564,7 +564,7 @@ QList<QMatrix4x4> Simulator::deltas(const Rig &rig, const QList<double> &pan, co
 
 Simulator::FixtureState Simulator::evaluate(const Fixture &f) {
     FixtureState state;
-    state.world.translate(float(f.pos.x() / 1000), float(f.pos.y() / 1000), float(f.z / 1000));
+    state.world.translate(f.origin() / 1000);
     const Rig &r = rig(f.type, f.mode);
     // A body a hand tilts on its yoke turns alone; any other fixture whole.
     state.world.rotate(r.bodyJoint > 0 ? f.orientationUntilted() : f.orientation());
@@ -1109,7 +1109,7 @@ bool Simulator::aimAt(const QVector3D &scenePoint) {
         if (tiltLo > tiltHi)
             std::swap(tiltLo, tiltHi);
         QMatrix4x4 world;
-        world.translate(float(f->pos.x() / 1000), float(f->pos.y() / 1000), float(f->z / 1000));
+        world.translate(f->origin() / 1000);
         world.rotate(f->orientation());
         const QVariantMap now = m_values.value(uuid);
         const double panNow = now.value(QStringLiteral("pan"), 0.0).toDouble(), tiltNow = now.value(QStringLiteral("tilt"), 0.0).toDouble();

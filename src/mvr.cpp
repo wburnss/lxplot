@@ -939,7 +939,7 @@ bool Mvr::write(const Plan &plan, const QString &path, QString *error) {
             xml += QStringLiteral("          <Fixture uuid=\"%1\" name=\"%2\">\n").arg(f.uuid, escape(f.name));
             xml += QStringLiteral("            <Matrix>%1</Matrix>\n")
                        .arg(formatPlacement(q.rotatedVector({1, 0, 0}), q.rotatedVector({0, 1, 0}), q.rotatedVector({0, 0, 1}),
-                                            {float(f.pos.x()), float(f.pos.y()), float(f.z)}));
+                                            f.origin()));
             xml += QStringLiteral("            <GDTFSpec>%1</GDTFSpec>\n            <GDTFMode>%2</GDTFMode>\n")
                        .arg(escape(f.type), escape(f.mode));
             xml += QStringLiteral("            <FixtureID>%1</FixtureID>\n            <FixtureIDNumeric>%1</FixtureIDNumeric>\n")

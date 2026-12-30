@@ -162,6 +162,11 @@ QJsonObject fixtureToJson(const Fixture &f) {
         o.insert(QStringLiteral("tilt"), f.tilt);
     if (f.roll != 0)
         o.insert(QStringLiteral("roll"), f.roll);
+    if (f.swing != 0) {
+        o.insert(QStringLiteral("swing"), f.swing);
+        o.insert(QStringLiteral("swingAxis"), QJsonArray{f.swingAxis.x(), f.swingAxis.y(), f.swingAxis.z()});
+        o.insert(QStringLiteral("swingArm"), f.swingArm);
+    }
     if (f.standing)
         o.insert(QStringLiteral("standing"), true);
     if (f.fixedAim)
@@ -376,6 +381,14 @@ Fixture fixtureFromJson(const QJsonObject &o) {
     f.sheetPatchSize = std::clamp(o.value(QLatin1String("sheetPatchSize")).toDouble(1), 0.4, 5.0);
     f.tilt = o.value(QStringLiteral("tilt")).toDouble();
     f.roll = o.value(QStringLiteral("roll")).toDouble();
+    if (const QJsonArray a = o.value(QStringLiteral("swingAxis")).toArray(); a.size() == 3) {
+        const QVector3D axis(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+        if (axis.length() > 0.5f) {
+            f.swing = o.value(QStringLiteral("swing")).toDouble();
+            f.swingAxis = axis.normalized();
+            f.swingArm = o.value(QStringLiteral("swingArm")).toDouble(104);
+        }
+    }
     f.standing = o.value(QStringLiteral("standing")).toBool();
     f.fixedAim = o.value(QStringLiteral("fixedAim")).toBool();
     return f;
@@ -394,12 +407,26 @@ const QQuaternion kStand = QQuaternion::fromAxisAndAngle(0, 1, 0, 180);
 QQuaternion Fixture::orientation() const {
     QQuaternion q = QQuaternion::fromAxisAndAngle(0, 0, 1, float(rotation)) * QQuaternion::fromAxisAndAngle(1, 0, 0, float(tilt))
                     * QQuaternion::fromAxisAndAngle(0, 1, 0, float(roll));
-    return standing ? q * kStand : q;
+    return swung() * (standing ? q * kStand : q);
 }
 
 QQuaternion Fixture::orientationUntilted() const {
     const QQuaternion q = QQuaternion::fromAxisAndAngle(0, 0, 1, float(rotation)) * QQuaternion::fromAxisAndAngle(0, 1, 0, float(roll));
-    return standing ? q * kStand : q;
+    return swung() * (standing ? q * kStand : q);
+}
+
+QVector3D Fixture::origin() const {
+    const QVector3D plumb(float(pos.x()), float(pos.y()), float(z));
+    if (swing == 0)
+        return plumb;
+    const QVector3D arm(0, 0, float(swingArm));
+    return plumb + arm - swung().rotatedVector(arm);
+}
+
+void Fixture::turnWith(const QQuaternion &turn) {
+    const QQuaternion was = orientation();
+    swingAxis = turn.rotatedVector(swingAxis);
+    setOrientation(turn * was);
 }
 
 Plan::FixturePose Plan::poseOf(const Fixture &f, const GdtfType *type) {
@@ -426,7 +453,7 @@ void Plan::setAim(Fixture &f, const GdtfType *type, const QQuaternion &aim) {
         f.setOrientation(aim);
         return;
     }
-    const QMatrix3x3 m = aim.normalized().toRotationMatrix();
+    const QMatrix3x3 m = (f.swung().inverted() * aim).normalized().toRotationMatrix();
     const double b = std::asin(std::clamp(-double(m(2, 0)), -1.0, 1.0));
     double a, c;
     if (std::abs(std::cos(b)) < 1e-5) {
@@ -447,7 +474,8 @@ void Plan::setAim(Fixture &f, const GdtfType *type, const QQuaternion &aim) {
 
 // Back to rotation · tilt · roll: Rz(a) Rx(b) Ry(c).
 void Fixture::setOrientation(const QQuaternion &orientation) {
-    const QQuaternion q = (standing ? orientation * kStand.inverted() : orientation).normalized();
+    const QQuaternion plumb = swung().inverted() * orientation;
+    const QQuaternion q = (standing ? plumb * kStand.inverted() : plumb).normalized();
     const QMatrix3x3 m = q.toRotationMatrix();
     const double sb = std::clamp(double(m(2, 1)), -1.0, 1.0);
     const double b = std::asin(sb);
@@ -2036,9 +2064,10 @@ QVariantMap Plan::fixtureAt(int index, int revision) const {
     const Fixture &f = m_fixtures[index];
     // Its body tilted on its yoke, or the whole of it.
     const FixturePose pose = poseOf(f, m_library ? m_library->visual(f.type) : nullptr);
+    const QVector3D at = f.origin();
     return {
         {QStringLiteral("uuid"), f.uuid}, {QStringLiteral("type"), f.type},
-        {QStringLiteral("x"), f.pos.x()}, {QStringLiteral("y"), f.pos.y()}, {QStringLiteral("z"), f.z},
+        {QStringLiteral("x"), at.x()}, {QStringLiteral("y"), at.y()}, {QStringLiteral("z"), at.z()},
         {QStringLiteral("rotation"), f.rotation}, {QStringLiteral("fixtureId"), f.fixtureId},
         // In the 3D scene's axes: x across, y up, z toward the audience.
         {QStringLiteral("orientation"), [&] {
@@ -2955,6 +2984,9 @@ void Plan::checkpoint() {
 }
 
 void Plan::commit() {
+    for (Fixture &f : m_fixtures)
+        if (f.swing != 0)
+            settleSwing(f);
     if (m_grounded.valid)
         settle();
     ++m_revision;
@@ -3679,7 +3711,7 @@ void Plan::turnBy(double degrees) {
     m_pipes = m_turnPipes;
     m_fixtures = m_turnFixtures;
     m_tapes = m_turnTapes;
-    applyTurn(degrees, m_turnView);
+    applyTurn(degrees, m_turnView, true);
     ++m_revision;
     emit changed();
 }
@@ -3739,14 +3771,57 @@ QVector3D Plan::selectionPivot() const {
     return QVector3D(float((lo[0] + hi[0]) / 2), float((lo[1] + hi[1]) / 2), float((lo[2] + hi[2]) / 2));
 }
 
+const Pipe *Plan::swingPipe(const Fixture &f) const {
+    const Pipe *p = f.standing ? nullptr : pipe(f.pipe);
+    return p && !p->isCorner() && !p->isStand() && !isTower(*p) && p->trueLength() >= 1 ? p : nullptr;
+}
+
+void Plan::settleSwing(Fixture &f) const {
+    const Pipe *p = swingPipe(f);
+    if (!p) {
+        f.swing = 0;
+        return;
+    }
+    QVector3D along = (p->b3() - p->a3()).normalized();
+    const float same = QVector3D::dotProduct(along, f.swingAxis);
+    if (f.swing != 0 && std::abs(same) > 0.5f) {
+        if (same < 0)
+            along = -along;
+    } else {
+        // Under it, positive goes toward the plan's 0; upstage on a pipe over it.
+        const double out = -along.y() * -f.pos.x() + along.x() * -f.pos.y();
+        if (std::abs(out) > 300 ? out < 0 : std::abs(along.x()) > 1e-3f ? along.x() < 0 : along.y() < 0)
+            along = -along;
+    }
+    f.swingAxis = along;
+    const TrussModel *truss = TrussModel::find(p->truss);
+    f.swingArm = (truss ? truss->chord / 2 : 24) + kClampDrop;
+}
+
+void Plan::turnOnPipe(Fixture &f, double degrees) const {
+    if (!swingPipe(f)) {
+        f.rotation = std::fmod(std::fmod(f.rotation + degrees, 360) + 360, 360);
+        return;
+    }
+    settleSwing(f);
+    f.swing = tidyAngle(std::remainder(f.swing + degrees, 360));
+}
+
 // Turns about the view's axis: "top" the vertical, "front" the line the
 // audience looks along, "side" the line across the stage; counter-clockwise
 // as the view shows it. In doubles, so a quarter turn lands exactly.
-void Plan::applyTurn(double degrees, const QString &view) {
+void Plan::applyTurn(double degrees, const QString &view, bool swing) {
     const bool top = !isElevation(view);
     // The world axis: the one pointing at the viewer.
     const QVector3D axis = viewAxes(view).toward;
     const QQuaternion turn = QQuaternion::fromAxisAndAngle(axis, float(degrees));
+
+    if (view == QLatin1String("pipe") && std::all_of(m_selection.cbegin(), m_selection.cend(), [&](const QString &uuid) { return isFixture(uuid); })) {
+        for (Fixture &f : m_fixtures)
+            if (m_selection.contains(f.uuid))
+                turnOnPipe(f, degrees);
+        return;
+    }
 
     bool eachInPlace = true;
     for (const QString &uuid : m_selection)
@@ -3784,9 +3859,17 @@ void Plan::applyTurn(double degrees, const QString &view) {
     };
 
     if (eachInPlace) {
-        for (Fixture &f : m_fixtures)
-            if (m_selection.contains(f.uuid))
-                aim(f);
+        for (Fixture &f : m_fixtures) {
+            if (!m_selection.contains(f.uuid))
+                continue;
+            if (const Pipe *p = swing && !top ? swingPipe(f) : nullptr;
+                p && std::abs(QVector3D::dotProduct((p->b3() - p->a3()).normalized(), axis)) > 0.99f) {
+                settleSwing(f);
+                turnOnPipe(f, QVector3D::dotProduct(f.swingAxis, axis) > 0 ? degrees : -degrees);
+                continue;
+            }
+            aim(f);
+        }
         return;
     }
 
@@ -3823,8 +3906,10 @@ void Plan::applyTurn(double degrees, const QString &view) {
             const auto to = turnPoint(f.pos.x(), f.pos.y(), f.z);
             f.pos = QPointF(to[0], to[1]);
             f.z = to[2];
-            if (!f.fixedAim)
+            if (!f.fixedAim) {
+                f.swingAxis = turn.rotatedVector(f.swingAxis);
                 aim(f);
+            }
             continue;
         }
         if (!m_selection.contains(f.uuid))
@@ -3987,6 +4072,10 @@ void Plan::setSelected(const QString &key, const QVariant &value) {
         else if (key == QLatin1String("rotation")) f->rotation = std::fmod(value.toDouble() + 360, 360);
         else if (key == QLatin1String("tilt")) f->tilt = std::remainder(value.toDouble(), 360.0);
         else if (key == QLatin1String("roll")) f->roll = std::remainder(value.toDouble(), 360.0);
+        else if (key == QLatin1String("swing")) {
+            if (swingPipe(*f))
+                turnOnPipe(*f, value.toDouble() - f->swing);
+        }
         else if (key == QLatin1String("fixedAim")) f->fixedAim = value.toBool();
         else if (key == QLatin1String("standing")) {
             // Put down on the floor, or hung back up on the pipe above, if any.
@@ -4154,7 +4243,7 @@ void Plan::setSelected(const QString &key, const QVariant &value) {
                 f.pos = QPointF(o[0] + r[0], o[1] + r[1]);
                 f.z = o[2] + r[2];
                 if (!f.fixedAim)
-                    f.setOrientation(turn * f.orientation());
+                    f.turnWith(turn);
             }
         } else if (key == QLatin1String("layer")) {
             if (layer(value.toString()))
@@ -5969,6 +6058,8 @@ void Plan::updateSelectionInfo() {
         info.insert(QStringLiteral("rotation"), common([](const Fixture &f) { return QVariant(qRound(f.rotation)); }));
         info.insert(QStringLiteral("tilt"), common([](const Fixture &f) { return QVariant(qRound(f.tilt)); }));
         info.insert(QStringLiteral("roll"), common([](const Fixture &f) { return QVariant(qRound(f.roll)); }));
+        info.insert(QStringLiteral("swing"), common([](const Fixture &f) { return QVariant(qRound(f.swing)); }));
+        info.insert(QStringLiteral("swings"), std::all_of(fixtures.cbegin(), fixtures.cend(), [this](const Fixture *f) { return swingPipe(*f) != nullptr; }));
         info.insert(QStringLiteral("standing"), common([](const Fixture &f) { return QVariant(f.standing); }));
         info.insert(QStringLiteral("fixedAim"), common([](const Fixture &f) { return QVariant(f.fixedAim); }));
         info.insert(QStringLiteral("onPipe"), std::any_of(fixtures.cbegin(), fixtures.cend(), [](const Fixture *f) { return !f->pipe.isEmpty(); }));
@@ -7537,7 +7628,7 @@ QList<QPolygonF> Plan::fixtureOutline(const Fixture &f, const QString &view, QLi
     // Its body tilted on its yoke, or the whole of it.
     const FixturePose pose = poseOf(f, type);
     const QQuaternion q = pose.frame;
-    const QVector3D origin(float(f.pos.x()), float(f.pos.y()), float(f.z));
+    const QVector3D origin = f.origin();
     auto world = [&](const QVector3D &local) { return origin + q.rotatedVector(local * 1000); };
     QList<QPair<double, QPolygonF>> parts;
     // Parts with a 3D model: their shape as the view sees it, traced once for

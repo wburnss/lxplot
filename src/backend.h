@@ -68,6 +68,8 @@ public:
     QString message() const { return m_message; }
     bool messageIsError() const { return m_messageIsError; }
     bool turning() const { return m_turning; }
+    // AltGr is held: as Alt, but told apart on Linux.
+    Q_INVOKABLE bool altGrHeld() const { return m_altGr; }
     bool magnet() const { return m_magnet; }
     void setMagnet(bool on);
     bool paperView() const { return m_paperView; }
@@ -122,7 +124,7 @@ signals:
     void recentFilesChanged();
     // R came back up; a quick press with no turning means a quarter turn.
     void turnReleased();
-    // Alt came back up, which ends a turn made with Alt and the trackpad.
+    // Alt (or AltGr) came back up, or the window lost the keyboard, which ends a turn made with Alt and the trackpad.
     // (A touchpad is ignored while a letter is held, but not a modifier.)
     void altReleased();
     // Alt+G or AltGr+G (Shift: up a level): through groups of groups.

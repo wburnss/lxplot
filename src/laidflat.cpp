@@ -65,7 +65,7 @@ void Plan::level(const Leveling &l) {
         f.pos = QPointF(at.x(), at.y());
         f.z = at.z();
         if (!f.fixedAim)
-            f.setOrientation(l.turn * f.orientation());
+            f.turnWith(l.turn);
     }
     // Their chains plumb: where they are hung from has no place on the ground.
     for (Hoist &h : m_hoists)

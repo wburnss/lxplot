@@ -139,6 +139,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 | Alt+G · Alt+Shift+G | Into a group, on · back up |
 | Alt+click | One thing out of its group; on a layer's eye, that layer alone |
 | R | Turn in the view under the pointer |
+| Alt + wheel | Turn the selection freely (AltGr too); in 3D (and from the front or the side, its pipe seen end on), swings the fixture out toward the stage about its pipe, with Ctrl about the vertical; Shift for 15° steps |
 | X · Y · Z | Line up |
 | Shift+D | Spread between two clicks |
 | T | Same type |

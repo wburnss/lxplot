@@ -139,6 +139,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 | Alt+G · Alt+Maj+G | Entrer dans un groupe, suivant · remonter |
 | Alt+clic | Un élément hors de son groupe ; sur l'œil d'un calque, ce calque seul |
 | R | Tourner dans la vue sous le pointeur |
+| Alt + molette | Tourner librement la sélection (AltGr aussi) ; en 3D (et de face ou de côté, la lisse vue en bout), sort le projecteur vers la scène autour de sa lisse, avec Ctrl autour de la verticale ; Maj par pas de 15° |
 | X · Y · Z | Aligner |
 | Maj+D | Répartir entre deux clics |
 | T | Même type |
