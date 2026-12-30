@@ -80,6 +80,15 @@ jobs:
           pgrep -x LXPlot
           # The plan opened is the first of the recent ones.
           grep -rl demo.lxplot ~/Library/Preferences/lxplot
+      - name: The 3D view
+        if: ${{ !cancelled() }}
+        run: |
+          pkill -x LXPlot || true
+          sleep 2
+          open --env OMARCHY_LOOK_SCREENSHOT="$PWD/shots/3d.png" --env OMARCHY_LOOK_KEYS=3 \
+               --env OMARCHY_LOOK_DELAY_MS=8000 docs/demo.lxplot
+          for i in {1..30}; do [[ -s shots/3d.png ]] && break; sleep 1; done
+          ls -l shots/3d.png
       - name: Crash reports
         if: failure()
         run: cp ~/Library/Logs/DiagnosticReports/LXPlot* shots/ || true
