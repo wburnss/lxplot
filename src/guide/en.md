@@ -57,6 +57,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 
 - **Layers** (the panel by the plan) sort fixtures, pipes and shapes. New things go in the current layer.
 - A hidden layer is left off the plan, the 3D view and the PDF, so each layer can be printed on its own. **Alt+click** on a layer's eye shows it alone; again shows them all.
+- **Layer groups** show or hide several layers at once: **Group** over the list, or **Group with other layers…** in a layer's menu, then tick the layers. The group's eye hides them all; shown again, each layer is as it was. A click on the group folds it, **Alt+click** on its eye shows it alone.
 - A fixture, pipe, shape or layer can have a **color**: on the plan and the PDF a fixture is outlined in it and filled with a paler tint; in 3D its body and beam take it.
 
 ## The venue's drawing (DWG, DXF, PDF)
@@ -138,6 +139,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 | Alt+G · Alt+Shift+G | Into a group, on · back up |
 | Alt+click | One thing out of its group; on a layer's eye, that layer alone |
 | R | Turn in the view under the pointer |
+| Alt + wheel | Turn the selection freely (AltGr too); in 3D (and from the front or the side, its pipe seen end on), swings the fixture out toward the stage about its pipe, with Ctrl about the vertical; Shift for 15° steps |
 | X · Y · Z | Line up |
 | Shift+D | Spread between two clicks |
 | T | Same type |

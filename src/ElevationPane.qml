@@ -306,7 +306,7 @@ Item {
             labelDragging = false
         }
         onWheel: (wheel) => {
-            if ((backend.turning || (wheel.modifiers & Qt.AltModifier)) && plan.selection.length > 0) {
+            if ((backend.turning || win.turnKey(wheel.modifiers)) && plan.selection.length > 0) {
                 if (!pane.turned) { plan.beginTurn(pane.view); pane.turned = true; pane.turnTotal = 0 }
                 const px = Math.abs(wheel.pixelDelta.y) >= Math.abs(wheel.pixelDelta.x) ? wheel.pixelDelta.y : wheel.pixelDelta.x
                 const ad = Math.abs(wheel.angleDelta.y) >= Math.abs(wheel.angleDelta.x) ? wheel.angleDelta.y : wheel.angleDelta.x

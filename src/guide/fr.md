@@ -57,6 +57,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 
 - **Les calques** (le panneau près du plan) classent projecteurs, perches et formes. Ce qui est nouveau va dans le calque courant.
 - Un calque masqué disparaît du plan, de la 3D et du PDF : on peut ainsi imprimer chaque calque seul. **Alt+clic** sur l'œil d'un calque l'affiche seul ; à nouveau, les affiche tous.
+- **Les groupes de calques** affichent ou masquent plusieurs calques d'un coup : **Grouper** au-dessus de la liste, ou **Grouper avec d'autres calques…** dans le menu d'un calque, puis coche les calques. L'œil du groupe les masque tous ; réaffiché, chaque calque est comme avant. Un clic sur le groupe le replie, **Alt+clic** sur son œil l'affiche seul.
 - Un projecteur, une perche, une forme ou un calque peut avoir une **couleur** : sur le plan et le PDF, le projecteur est cerné de cette couleur et rempli d'une teinte plus claire ; en 3D, son corps et son faisceau la prennent.
 
 ## Le plan de la salle (DWG, DXF, PDF)
@@ -138,6 +139,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 | Alt+G · Alt+Maj+G | Entrer dans un groupe, suivant · remonter |
 | Alt+clic | Un élément hors de son groupe ; sur l'œil d'un calque, ce calque seul |
 | R | Tourner dans la vue sous le pointeur |
+| Alt + molette | Tourner librement la sélection (AltGr aussi) ; en 3D (et de face ou de côté, la lisse vue en bout), sort le projecteur vers la scène autour de sa lisse, avec Ctrl autour de la verticale ; Maj par pas de 15° |
 | X · Y · Z | Aligner |
 | Maj+D | Répartir entre deux clics |
 | T | Même type |

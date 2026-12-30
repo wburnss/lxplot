@@ -811,7 +811,7 @@ bool Plan::moveToHangStill(const QSet<int> *picked) {
                 f.pos = QPointF(at.x(), at.y());
                 f.z = at.z();
                 if (!f.fixedAim)
-                    f.setOrientation(q * f.orientation());
+                    f.turnWith(q);
                 if (const Pipe *on = pipe(f.pipe))
                     rehang(f, *on);
             }

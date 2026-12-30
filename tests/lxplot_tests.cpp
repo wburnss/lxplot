@@ -1,3 +1,4 @@
+#include <functional>
 #include <QBuffer>
 #include <QClipboard>
 #include <QDomDocument>
@@ -734,6 +735,86 @@ private slots:
         QCOMPARE(spots.size(), 1);
         QVERIFY2(spots.first().toMap().value("intensity").toDouble() > 0.15,
                  qPrintable(QString::number(spots.first().toMap().value("intensity").toDouble())));
+    }
+
+    // Some files rest lit (a dimmer or LEDs full by default): released, theirs is dark all the same.
+    void simulatorKeepsAReleasedFixtureDark() {
+        const auto resting = [](const QByteArray &attribute, bool lit, const QByteArray &as) {
+            QByteArray xml(kMovingHead);
+            const qsizetype at = xml.indexOf("Attribute=\"" + attribute + "\"", xml.indexOf("<ChannelFunction"));
+            const qsizetype from = xml.lastIndexOf("<DMXChannel ", at), to = xml.indexOf("</DMXChannel>", at);
+            QByteArray channel = xml.mid(from, to - from);
+            if (lit)
+                channel.replace("Default=\"0/1\"", "Default=\"255/1\"");
+            channel.replace(attribute, as);
+            return xml.replace(from, to - from, channel);
+        };
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        QDir().mkpath(library.folder());
+        Plan plan(&library);
+        Simulator sim(&plan, &library);
+        sim.setActive(true);
+        const auto beamOf = [&](const QString &uuid) { return sim.pose(uuid, sim.revision()).value("beams").toList().first().toMap(); };
+        for (const auto &[name, xml] : {std::pair{QString("Dimmer"), resting("Dimmer", true, "Dimmer")},
+                                        std::pair{QString("Led"), resting("Dimmer", true, "ColorAdd_W")}}) {
+            const QString file = "Acme@" + name + "@1.gdtf";
+            QVERIFY(Zip::write(library.folder() + "/" + file, {{"description.xml", xml}}));
+            QVERIFY(library.loadNow(library.folder() + "/" + file));
+            const GdtfType *type = library.type(file);
+            QVERIFY(type);
+            QCOMPARE(type->modes[0].channels[3].initial, 255);
+            const QString uuid = plan.addFixture(file, "Standard", 0, 0);
+            plan.select(uuid);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            QVERIFY(!beamOf(uuid).value("on").toBool());
+            // Aimed or zoomed only, it is still dark; full, it is lit; released, dark again.
+            sim.set("tilt", 20.0);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            sim.set("dimmer", 1.0);
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(255));
+            QVERIFY(beamOf(uuid).value("on").toBool());
+            sim.release();
+            QCOMPARE(quint8(sim.dmx(uuid)[4]), quint8(0));
+            QVERIFY(!beamOf(uuid).value("on").toBool());
+        }
+    }
+
+    // A file with a geometry per mode names the yoke and head of each its own
+    // way; only the first is drawn, and turns for the others too.
+    void simulatorTurnsAModeWithItsOwnGeometry() {
+        QByteArray xml(kMovingHead);
+        const qsizetype modes = xml.indexOf("<DMXModes>");
+        QVERIFY(modes > 0);
+        QByteArray channels = xml.mid(modes);
+        for (const char *part : {"Yoke", "Head", "Beam", "Base"})
+            channels.replace("Geometry=\"" + QByteArray(part) + "\"", "Geometry=\"" + QByteArray(part) + " Std\"");
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        QDir().mkpath(library.folder());
+        Plan plan(&library);
+        Simulator sim(&plan, &library);
+        sim.setActive(true);
+        QList<QVariantList> turned;
+        for (const auto &[file, description] : {std::pair{QString("Acme@Own@1.gdtf"), xml},
+                                                std::pair{QString("Acme@Std@1.gdtf"), QByteArray(xml.first(modes) + channels)}}) {
+            QVERIFY(Zip::write(library.folder() + "/" + file, {{"description.xml", description}}));
+            QVERIFY(library.loadNow(library.folder() + "/" + file));
+            const QString uuid = plan.addFixture(file, "Standard", 0, 0);
+            plan.select(uuid);
+            const auto joints = [&] { return sim.pose(uuid, sim.revision()).value("joints").toList(); };
+            const QVariantList rest = joints();
+            QCOMPARE(rest.size(), 3);
+            sim.set("pan", 40.0);
+            const QVariantList panned = joints();
+            QVERIFY(panned != rest);
+            sim.set("tilt", 30.0);
+            const QVariantList tilted = joints();
+            QVERIFY(tilted[2] != panned[2]);
+            QCOMPARE(tilted[1], panned[1]); // the yoke stays
+            turned << tilted;
+        }
+        QCOMPARE(turned[1], turned[0]);
     }
 
     void libraryDeletesATypeToTheTrash() {
@@ -2775,6 +2856,91 @@ private slots:
         QCOMPARE(f.plan.layerList().size(), 1);
     }
 
+    void layerGroupsShowAndHideTogether() {
+        Fixture_ f;
+        const QString a = f.plan.currentLayer();
+        const QString onA = f.plan.addFixture("Acme@Probe@1.gdtf", "", 0, 0);
+        const QString b = f.plan.addLayer("B"), c = f.plan.addLayer("C"), d = f.plan.addLayer("D");
+        f.plan.addFixture("Acme@Probe@1.gdtf", "", 2000, 0);
+        const auto order = [&] {
+            QStringList list;
+            for (const Layer &l : f.plan.layerList())
+                list << l.uuid;
+            return list;
+        };
+        QVERIFY(f.plan.setLayerGroup("", "None", {}).isEmpty());
+        QVERIFY(f.plan.setLayerGroup("unknown", "None", {a}).isEmpty());
+
+        // Its layers follow one another, from the first one's place.
+        const QString g = f.plan.setLayerGroup("", " ", {a, d});
+        QCOMPARE(order(), (QStringList{a, d, b, c}));
+        QCOMPARE(f.plan.layerGroupList().first().name, QString("Group 1"));
+
+        // Hidden at once, out of the selection; shown again, each as it was.
+        f.plan.setLayerVisible(d, false);
+        f.plan.select(onA);
+        f.plan.setLayerGroupVisible(g, false);
+        QVERIFY(f.plan.selection().isEmpty());
+        QVERIFY(!f.plan.layerVisible(a) && !f.plan.layerVisible(d) && f.plan.layerVisible(b));
+        QVERIFY(f.plan.layers().first().toMap().value("visible").toBool());
+        QVERIFY(!f.plan.layers().first().toMap().value("shown").toBool());
+        QCOMPARE(f.plan.fixtureAt(0, 0).value("visible").toBool(), false);
+
+        // Kept in the file, hidden and all.
+        const QString path = f.dir.path() + "/groups.lxplot";
+        QVERIFY(f.plan.save(path));
+        Plan other(&f.library);
+        QVERIFY(other.load(path));
+        QCOMPARE(other.toJson(), f.plan.toJson());
+        QVERIFY(!other.layerVisible(a));
+
+        f.plan.setLayerGroupVisible(g, true);
+        QVERIFY(f.plan.layerVisible(a) && !f.plan.layerVisible(d));
+        f.plan.undo();
+        QVERIFY(!f.plan.layerVisible(a));
+        // Made current, a layer is shown, its group with it.
+        f.plan.setCurrentLayer(a);
+        QVERIFY(f.plan.layerVisible(a));
+
+        // Alone, then everything again.
+        f.plan.soloLayerGroup(g);
+        QVERIFY(f.plan.layerVisible(a) && f.plan.layerVisible(d) && !f.plan.layerVisible(b) && !f.plan.layerVisible(c));
+        f.plan.soloLayerGroup(g);
+        QVERIFY(f.plan.layerVisible(b) && f.plan.layerVisible(c));
+
+        // A layer moves within its group, one outside past the whole of it, a group in one piece.
+        f.plan.moveLayer(d, 1);
+        QCOMPARE(order(), (QStringList{a, d, b, c}));
+        f.plan.moveLayer(d, -1);
+        QCOMPARE(order(), (QStringList{d, a, b, c}));
+        f.plan.moveLayer(b, -1);
+        QCOMPARE(order(), (QStringList{b, d, a, c}));
+        f.plan.moveLayerGroup(g, 1);
+        QCOMPARE(order(), (QStringList{b, c, d, a}));
+        f.plan.moveLayerGroup(g, 1);
+        QCOMPARE(order(), (QStringList{b, c, d, a}));
+
+        // Given other layers, it takes them from their group; left empty, that one goes.
+        const QString h = f.plan.setLayerGroup("", "H", {c});
+        QCOMPARE(f.plan.setLayerGroup(g, "G", {a, c}), g);
+        QCOMPARE(f.plan.layerGroupList().size(), 1);
+        QCOMPARE(f.plan.layerGroupList().first().name, QString("G"));
+        QVERIFY(f.plan.layer(d)->group.isEmpty());
+        QVERIFY(h != g);
+
+        // Taken apart hidden, its layers stay hidden. A group goes with its last layer.
+        f.plan.setLayerGroupVisible(g, false);
+        f.plan.ungroupLayers(g);
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+        QVERIFY(!f.plan.layerVisible(a) && !f.plan.layerVisible(c));
+        f.plan.setLayerGroup("", "Last", {c});
+        f.plan.deleteLayer(c);
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+        f.plan.setLayerGroup("", "Gone", {a});
+        f.plan.clear();
+        QVERIFY(f.plan.layerGroupList().isEmpty());
+    }
+
     void copiesCutsAndPastes() {
         Fixture_ f;
         const QString pipe = f.plan.addPipe(-2000, 3000, 2000, 3000, 6000, "LX1");
@@ -4395,6 +4561,96 @@ private slots:
         t.plan.endMove();
         QCOMPARE(f().pipe, tower);
         QCOMPARE(f().z, 2000.0);
+    }
+
+    void fixturesTurnOnTheirPipe() {
+        Fixture_ t;
+        // Two pipes drawn from opposite ends: the same way round on both.
+        t.plan.addPipe(-3000, 0, 3000, 0, 6000);
+        t.plan.addPipe(3000, 4000, -3000, 4000, 6000);
+        const QString one = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", -1000, 0);
+        const QString two = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", 1000, 4000);
+        const QString loose = t.plan.addFixture("Acme@Probe@1.gdtf", "Basic", 0, 9000);
+        const auto f = [&](const QString &id) {
+            for (const Fixture &x : t.plan.fixtures())
+                if (x.uuid == id)
+                    return x;
+            return Fixture();
+        };
+        const auto down = [&](const QString &id) { return f(id).orientation().rotatedVector(QVector3D(0, 0, -1)); };
+        const Fixture was = f(one);
+        QVERIFY(!was.pipe.isEmpty());
+        QVERIFY(f(loose).pipe.isEmpty());
+        const double looseWas = f(loose).rotation;
+        t.plan.clearSelection();
+        for (const QString &id : {one, two, loose})
+            t.plan.select(id, true);
+        t.plan.beginTurn("pipe");
+        t.plan.turnBy(10);
+        t.plan.turnBy(30); // the total, not on top of the first
+        t.plan.endTurn();
+        for (const QString &id : {one, two}) {
+            // Off the vertical by 30°, square to the pipe, still on it.
+            QVERIFY2(std::abs(down(id).z() + std::cos(qDegreesToRadians(30.0))) < 1e-3, qPrintable(id));
+            QVERIFY(std::abs(down(id).x()) < 1e-3);
+        }
+        // Each toward the plan's 0: the one at y = 0 over it upstage, the one at 4 m down.
+        QVERIFY(down(one).y() > 0.4 && down(two).y() < -0.4);
+        // Clamp and all, about the tube's middle, 104 mm over where it hangs.
+        const QVector3D tube(float(was.pos.x()), float(was.pos.y()), float(was.z + 104));
+        QVERIFY(std::abs((f(one).origin() - tube).length() - 104) < 0.05);
+        QVERIFY((f(one).origin() - tube - down(one) * 104).length() < 0.05);
+        // Saved; gone from its pipe, plumb again.
+        Plan copy(&t.library);
+        QVERIFY(copy.fromJson(t.plan.toJson()));
+        QVERIFY((copy.fixtures().first().origin() - f(one).origin()).length() < 0.01);
+        QCOMPARE(f(one).pipe, was.pipe);
+        QCOMPARE(f(one).pos, was.pos);
+        QCOMPARE(f(one).z, was.z);
+        // Hung on nothing: about the vertical.
+        QCOMPARE(f(loose).rotation, std::fmod(looseWas + 30, 360));
+        t.plan.undo();
+        QVERIFY((down(one) - QVector3D(0, 0, -1)).length() < 1e-3);
+    }
+
+    void aProfileSwingsOutYokeAndAll() {
+        QTemporaryDir dir;
+        Library library(dir.path() + "/library");
+        library.addMissing(":/conventional");
+        Plan plan(&library);
+        const QString profile = "Generic@Profile_714@Rig_Plan_1.gdtf";
+        library.loadNow(library.folder() + "/" + profile);
+        QVERIFY(library.type(profile) && library.type(profile)->tiltJoint > 0);
+        plan.addPipe(-3000, 0, 3000, 0, 6000);
+        const QString id = plan.addFixture(profile, library.type(profile)->modes.first().name, 0, 0);
+        QVERIFY(!id.isEmpty());
+        // Whichever way it faces: panned and tilted as it was, swung whole.
+        for (double pan : {0.0, 144.0, 211.0}) {
+            plan.setSelected("rotation", pan);
+            const Fixture was = plan.fixtures().first();
+            plan.beginTurn("pipe");
+            plan.turnBy(20);
+            plan.endTurn();
+            const Fixture is = plan.fixtures().first();
+            QCOMPARE(is.rotation, was.rotation);
+            QCOMPARE(is.tilt, was.tilt);
+            QCOMPARE(is.swing, 20.0);
+            // Its yoke goes out with it.
+            const QQuaternion out = QQuaternion::fromAxisAndAngle(1, 0, 0, 20);
+            QVERIFY((Plan::poseOf(is, library.type(profile)).frame.rotatedVector(QVector3D(0, 0, -1))
+                     - out.rotatedVector(QVector3D(0, 0, -1))).length() < 1e-3);
+            plan.setSelected("swing", 0);
+            QVERIFY((plan.fixtures().first().origin() - was.origin()).length() < 0.01);
+            plan.undo();
+            // Seen from the side, the pipe end on: round it too.
+            plan.beginTurn("side");
+            plan.turnBy(10);
+            plan.endTurn();
+            QCOMPARE(std::abs(plan.fixtures().first().swing - 20), 10.0);
+            QCOMPARE(plan.fixtures().first().tilt, was.tilt);
+            plan.undo();
+            plan.undo();
+        }
     }
 
     void severalSpreadUpATower() {
@@ -8482,6 +8738,15 @@ private slots:
             }
             QTest::keyRelease(window, Qt::Key_Alt);
             QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90 + 30 + 10, 360));
+            // And AltGr.
+            QTest::keyPress(window, Qt::Key_AltGr);
+            {
+                QWheelEvent wheel(at, window->mapToGlobal(at), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(window, &wheel);
+            }
+            QTest::keyRelease(window, Qt::Key_AltGr);
+            QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90 + 30 + 10 + 15, 360));
+            p->undo();
             p->undo();
             p->undo();
             QCOMPARE(p->fixtures().first().rotation, std::fmod(start + 90, 360));
@@ -8524,6 +8789,49 @@ private slots:
         QTest::keyClick(window, Qt::Key_3);
         QCOMPARE(window->property("mode").toInt(), 2);
         QTRY_VERIFY(stage->property("item").value<QObject *>());
+        // Alt and the wheel swing the selected fixture about its pipe, AltGr too;
+        // with Ctrl, about the vertical; without, the view zooms.
+        {
+            Plan *p = backend.plan();
+            auto *grab = item(stage, "fixtureGrab");
+            QVERIFY(grab);
+            p->select(p->fixtures().first().uuid);
+            QVERIFY(!p->fixtures().first().pipe.isEmpty());
+            const Fixture start = p->fixtures().first();
+            const QPointF at = grab->mapToScene(QPointF(grab->width() / 2, grab->height() / 2));
+            const auto scroll = [&](Qt::KeyboardModifiers mods) {
+                QWheelEvent wheel(at, window->mapToGlobal(at), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(window, &wheel);
+            };
+            const auto off = [&] { // degrees from where it began
+                const QQuaternion d = p->fixtures().first().orientation() * start.orientation().inverted();
+                return qRadiansToDegrees(2 * std::acos(std::min(1.0, std::abs(double(d.normalized().scalar())))));
+            };
+            scroll(Qt::NoModifier);
+            QVERIFY(off() < 0.1);
+            scroll(Qt::AltModifier);
+            scroll(Qt::AltModifier);
+            QVERIFY(grab->property("turned").toBool());
+            QTest::keyRelease(window, Qt::Key_Alt);
+            QVERIFY(!grab->property("turned").toBool());
+            QVERIFY2(std::abs(off() - 30) < 0.1, qPrintable(QString::number(off())));
+            QCOMPARE(p->fixtures().first().rotation, start.rotation);
+            p->undo();
+            QVERIFY(off() < 0.1);
+            // AltGr, which comes with no modifier of its own.
+            QTest::keyPress(window, Qt::Key_AltGr);
+            scroll(Qt::NoModifier);
+            QTest::keyRelease(window, Qt::Key_AltGr);
+            QVERIFY(std::abs(off() - 15) < 0.1);
+            p->undo();
+            scroll(Qt::NoModifier);
+            QVERIFY(off() < 0.1);
+            scroll(Qt::AltModifier | Qt::ControlModifier);
+            QTest::keyRelease(window, Qt::Key_Alt);
+            QCOMPARE(p->fixtures().first().rotation, std::fmod(start.rotation + 15, 360));
+            p->undo();
+            p->clearSelection();
+        }
         // The beams show only while simulating.
         QVERIFY(!window->property("showBeams").toBool());
         backend.simulator()->setActive(true);
@@ -8679,6 +8987,87 @@ private slots:
                 plan->undo();
                 plan->undo();
             }
+            // Where a point of an item is once it stopped moving: a new row in the
+            // layers' list pushes the rest up a frame or more later.
+            const auto settled = [&](const QString &name, const std::function<QPointF(QQuickItem *)> &point) {
+                QPoint at(-1, -1);
+                for (int i = 0; i < 40; ++i) {
+                    auto *it = item(window->contentItem(), name);
+                    const QPoint now = it ? it->mapToScene(point(it)).toPoint() : QPoint(-1, -1);
+                    if (it && now == at)
+                        break;
+                    at = now;
+                    QTest::qWait(150);
+                }
+                return at;
+            };
+            // Layers grouped from the panel: one eye for all, a click folds them.
+            {
+                Plan *plan = backend.plan();
+                const qsizetype before = plan->layerList().size();
+                plan->addLayer("In a group");
+                const auto click = [&](const QString &name) {
+                    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                      settled(name, [](QQuickItem *i) { return QPointF(i->width() / 2, i->height() / 2); }));
+                };
+                QTRY_VERIFY(item(window->contentItem(), "addLayerGroup"));
+                click("addLayerGroup");
+                QTRY_VERIFY(item(window->contentItem(), "layerGroupTick_1"));
+                QVERIFY(!item(window->contentItem(), "layerGroupAccept")->isEnabled());
+                QTest::qWait(400); // the popup's opening
+                click("layerGroupTick_0");
+                click("layerGroupTick_1");
+                QTRY_VERIFY(item(window->contentItem(), "layerGroupAccept")->isEnabled());
+                if (qEnvironmentVariableIsSet("LXPLOT_SHOTS"))
+                    window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/layer-group-editor.png");
+                click("layerGroupAccept");
+                QTRY_COMPARE(plan->layerGroupList().size(), 1);
+                QTRY_VERIFY(item(window->contentItem(), "layerEyeGroup_0"));
+                QTest::qWait(400); // and its closing
+                if (qEnvironmentVariableIsSet("LXPLOT_SHOTS"))
+                    window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/layer-group.png");
+                click("layerEyeGroup_0");
+                QTRY_VERIFY(!plan->layerVisible(plan->layerList()[0].uuid));
+                QVERIFY(!plan->layerVisible(plan->layerList()[1].uuid));
+                QTRY_VERIFY(item(window->contentItem(), "layerNameGroup_0"));
+                click("layerNameGroup_0");
+                QTRY_VERIFY(!item(window->contentItem(), "layerName_0"));
+                click("layerNameGroup_0");
+                QTRY_VERIFY(item(window->contentItem(), "layerName_0"));
+                plan->undo();
+                plan->undo();
+                plan->undo();
+                QCOMPARE(plan->layerList().size(), before);
+                QVERIFY(plan->layerGroupList().isEmpty());
+            }
+            // A click far down the layers' list leaves it where it was scrolled to,
+            // and so does any other change to the plan.
+            {
+                Plan *plan = backend.plan();
+                const QString current = plan->currentLayer();
+                for (int i = 0; i < 14; ++i)
+                    plan->addLayer("Long list " + QString::number(i));
+                auto *list = item(window->contentItem(), "layerList");
+                QVERIFY(list);
+                QTRY_COMPARE(list->property("count").toInt(), int(plan->layerList().size()));
+                const auto scrolled = [&] { return list->property("contentY").toReal(); };
+                list->setProperty("contentY", 200.0);
+                QTRY_VERIFY(item(window->contentItem(), "layerName_7"));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  settled("layerName_7", [](QQuickItem *i) { return QPointF(i->width() / 2, i->height() / 2); }));
+                QTRY_COMPARE(plan->currentLayer(), plan->layerList()[7].uuid);
+                QTest::qWait(100);
+                QCOMPARE(scrolled(), 200.0);
+                plan->setLayerVisible(plan->layerList()[8].uuid, false);
+                QTest::qWait(100);
+                QCOMPARE(scrolled(), 200.0);
+                plan->undo();
+                for (int i = 0; i < 14; ++i)
+                    plan->undo();
+                plan->setCurrentLayer(current);
+                // Shorter than it was scrolled, it goes back to its top.
+                QTRY_COMPARE(scrolled(), 0.0);
+            }
             // A layer's name cut short reads whole under the pointer; one that fits says nothing.
             {
                 Plan *plan = backend.plan();
@@ -8691,8 +9080,7 @@ private slots:
                     return QQmlProperty(label, "ToolTip." + property, qmlContext(label)).read();
                 };
                 const auto hover = [&](const QString &name) {
-                    auto *label = item(window->contentItem(), name);
-                    const QPoint at = label->mapToScene(QPointF(10, label->height() / 2)).toPoint();
+                    const QPoint at = settled(name, [](QQuickItem *i) { return QPointF(10, i->height() / 2); });
                     QTest::mouseMove(window, at + QPoint(3, 0));
                     QTest::mouseMove(window, at);
                 };

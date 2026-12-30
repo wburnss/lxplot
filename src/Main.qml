@@ -186,6 +186,8 @@ ApplicationWindow {
     // Alt or AltGr (reported apart on Linux) held: a fixture goes on the chord
     // under the pointer, the top one of a pair one over the other.
     function chordKey(modifiers) { return (modifiers & (Qt.AltModifier | Qt.GroupSwitchModifier)) !== 0 }
+    // Alt or AltGr held: the wheel turns the selection.
+    function turnKey(modifiers) { return chordKey(modifiers) || backend.altGrHeld() }
     // The sketch's detail, 0.5 outlines only to 4 every crease.
     property real sketchStrength: 2
     // The sketch in greys only (SketchDetail), for the screen and its pictures in the PDF.
@@ -1319,7 +1321,7 @@ ApplicationWindow {
                                     if (win.tool === "select" && plan.selectionInfo.shape === "note") inspector.editText()
                                 }
                                 onWheel: (wheel) => {
-                                    if ((backend.turning || (wheel.modifiers & Qt.AltModifier)) && plan.selection.length > 0) {
+                                    if ((backend.turning || win.turnKey(wheel.modifiers)) && plan.selection.length > 0) {
                                         if (!turned) { plan.beginTurn(); turned = true; turnTotal = 0 }
                                         const px = Math.abs(wheel.pixelDelta.y) >= Math.abs(wheel.pixelDelta.x) ? wheel.pixelDelta.y : wheel.pixelDelta.x
                                         const ad = Math.abs(wheel.angleDelta.y) >= Math.abs(wheel.angleDelta.x) ? wheel.angleDelta.y : wheel.angleDelta.x
@@ -2590,7 +2592,7 @@ ApplicationWindow {
                             anchors.margins: 12
                             color: win.overMuted
                             font.pixelSize: 12
-                            text: qsTr("Drag a fixture to move it, Shift to raise it · drag elsewhere to turn · right drag to pan · wheel to zoom · F back to the front")
+                            text: qsTr("Drag a fixture to move it, Shift to raise it · drag elsewhere to turn · right drag to pan · wheel to zoom, with Alt to turn the selected fixtures on their pipe · F back to the front")
                         }
 
                         // The sketch look and the simulator, on or off; under them, the
@@ -3974,8 +3976,8 @@ ApplicationWindow {
                                                 required property var modelData
                                                 readonly property bool shown: plan.revision >= 0 && plan.pageLayerShown(sheetView.kind, modelData.uuid)
                                                 objectName: "pageLayer_" + modelData.name
-                                                text: modelData.name + (modelData.visible ? "" : "  " + qsTr("(hidden everywhere)"))
-                                                enabled: modelData.visible
+                                                text: modelData.name + (modelData.shown ? "" : "  " + qsTr("(hidden everywhere)"))
+                                                enabled: modelData.shown
                                                 height: 32
                                                 font.pixelSize: 12
                                                 focusPolicy: Qt.NoFocus
@@ -4616,6 +4618,7 @@ ApplicationWindow {
                     { keys: "Ctrl+V", action: qsTr("Paste under the pointer, in the current layer") },
                     { keys: "R  Shift+R", action: qsTr("Rotate 90°") },
                     { keys: qsTr("Alt + scroll"), action: qsTr("Turn freely, with the trackpad too; Shift for 15° steps") },
+                    { keys: qsTr("Alt + scroll"), action: qsTr("In 3D: swing the selected fixtures about the pipe they hang on; with Ctrl, about the vertical (AltGr too)") },
                     { keys: qsTr("R + wheel"), action: qsTr("Hold R and turn the mouse wheel: the same") },
                     { keys: qsTr("Arrows"), action: qsTr("Nudge 10 cm; with Shift, 1 m") },
                     { keys: "D", action: qsTr("Spread along the pipe") },

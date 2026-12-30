@@ -286,6 +286,15 @@ struct Layer {
     QString name;
     bool visible = true;
     QString color; // "#rrggbb" for its fixtures that have none of their own, or empty
+    QString group; // the layer group it is in, or empty
+};
+
+// Layers shown or hidden together. Hiding it leaves each layer's own choice as
+// it was. Its layers follow one another in the list, and it goes with its last one.
+struct LayerGroup {
+    QString uuid;
+    QString name;
+    bool visible = true;
 };
 
 struct Fixture {
@@ -303,6 +312,17 @@ struct Fixture {
     double rotation = 0; // degrees, counter-clockwise from above
     // Then tipped about its own X (left-right) and Y (front-back) axes, degrees.
     double tilt = 0, roll = 0;
+    // Swung out about the pipe it hangs on, clamp and all, degrees; `pos` and
+    // `z` stay where it would hang plumb. The pipe's direction (right hand
+    // round it), and how far under the tube's middle the fixture's 0 is, mm.
+    double swing = 0;
+    QVector3D swingAxis = {1, 0, 0};
+    double swingArm = 104;
+    QQuaternion swung() const { return swing == 0 ? QQuaternion() : QQuaternion::fromAxisAndAngle(swingAxis, float(swing)); }
+    // Where its own 0 really is, swung out or not.
+    QVector3D origin() const;
+    // Turned with the whole of what it hangs on.
+    void turnWith(const QQuaternion &turn);
     // On the floor or a deck, the right way up: its base under it, the beam up.
     // (GDTF draws a fixture hanging, the beam down.)
     bool standing = false;
@@ -412,6 +432,7 @@ class Plan : public QObject {
     Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectionInfo READ selectionInfo NOTIFY selectionInfoChanged)
     Q_PROPERTY(QVariantList layers READ layers NOTIFY changed)
+    Q_PROPERTY(QVariantList layerGroups READ layerGroups NOTIFY changed)
     Q_PROPERTY(QString currentLayer READ currentLayer WRITE setCurrentLayer NOTIFY changed)
     // The CAD drawings under the plan: [{ uuid, name, visible }].
     Q_PROPERTY(QVariantList drawings READ drawings NOTIFY changed)
@@ -558,12 +579,24 @@ public:
     QStringList selection() const { return m_selection; }
     QVariantMap selectionInfo() const { return m_selectionInfo; }
 
-    // Layers, in order: uuid, name, visible, count and whether new
-    // fixtures go in it.
+    // Layers, in order: uuid, name, visible (its own choice), shown (its
+    // group's too), group, count and whether new fixtures go in it.
     QVariantList layers() const;
     QString currentLayer() const { return m_currentLayer; }
     void setCurrentLayer(const QString &uuid);
     const QList<Layer> &layerList() const { return m_layers; }
+    // Layer groups: uuid, name, visible.
+    QVariantList layerGroups() const;
+    const QList<LayerGroup> &layerGroupList() const { return m_layerGroups; }
+    // Names a group and puts exactly these layers in it, taken from any other
+    // they were in; a new group when `group` is empty. Its uuid, or empty.
+    Q_INVOKABLE QString setLayerGroup(const QString &group, const QString &name, const QStringList &layers);
+    Q_INVOKABLE void setLayerGroupVisible(const QString &group, bool visible);
+    // Shows only this group's layers, or every layer again when they already are the only ones.
+    Q_INVOKABLE void soloLayerGroup(const QString &group);
+    // Takes the group apart; its layers stay, hidden ones hidden.
+    Q_INVOKABLE void ungroupLayers(const QString &group);
+    Q_INVOKABLE void moveLayerGroup(const QString &group, int by);
     // Whether a fixture's layer is shown.
     // While a sheet page is drawn, also not hidden on that page (Plan::PageScope).
     bool isVisible(const Fixture &f) const { return layerVisible(f.layer) && !hiddenOnPage(f.uuid, f.layer); }
@@ -588,6 +621,7 @@ public:
     Q_INVOKABLE void soloLayer(const QString &uuid);
     // Its fixtures and pipes move to the layer above it (or below, for the first).
     Q_INVOKABLE void deleteLayer(const QString &uuid);
+    // Within its group, or past its neighbour (a whole group at once) outside one.
     Q_INVOKABLE void moveLayer(const QString &uuid, int by);
     Q_INVOKABLE void selectLayer(const QString &uuid);
 
@@ -1047,6 +1081,8 @@ public:
     // Its axis's slope in `view`, or nothing when it has none there (seen end on).
     QVariant axisAngle(const QString &view) const;
     // Turning by hand: begin once, turn by the total angle since then, end once.
+    // In "pipe", each selected fixture turns about the pipe it hangs on (the
+    // vertical for a loose one); with anything else selected, as in "top".
     Q_INVOKABLE void beginTurn(const QString &view = QStringLiteral("top"));
     Q_INVOKABLE void turnBy(double degrees);
     Q_INVOKABLE void endTurn();
@@ -1562,6 +1598,12 @@ private:
     void fail(const QString &message);
     // At least one layer, every fixture in one of them, and a current one.
     void ensureLayers();
+    // Each group's layers one after the other, and no group without any.
+    void tidyLayerGroups();
+    // Shows only these layers, or all when they already are the only ones shown.
+    void soloLayers(const QSet<QString> &uuids);
+    // Moves the layers [from, from + count) past the layer or group next to them.
+    void moveLayers(qsizetype from, qsizetype count, int by);
     void dropHiddenFromSelection();
 
     Library *m_library;
@@ -1626,6 +1668,7 @@ private:
     mutable QHash<QString, QList<QPointF>> m_sectionPoints;
     mutable QHash<QString, QByteArray> m_sectionPointsFor;
     QList<Layer> m_layers;
+    QList<LayerGroup> m_layerGroups;
     QString m_currentLayer;
     QStringList m_selection;
     QVariantMap m_selectionInfo;
@@ -1718,7 +1761,15 @@ private:
     QList<Fixture> m_turnFixtures;
     QList<Tape> m_turnTapes;
     QString m_turnView;
-    void applyTurn(double degrees, const QString &view);
+    // Swings a fixture about its pipe, toward the stage's 0 when positive; the
+    // vertical when nothing level holds it.
+    void turnOnPipe(Fixture &f, double degrees) const;
+    // The pipe it can swing about: a run it hangs under. Else null.
+    const Pipe *swingPipe(const Fixture &f) const;
+    // Its swing's axis and arm, from its pipe as it is now; none left without one.
+    void settleSwing(Fixture &f) const;
+    // `swing`: a fixture on a pipe seen end on goes round it, rather than turn where it is.
+    void applyTurn(double degrees, const QString &view, bool swing = false);
     // The middle of what is selected, with what hangs on it, in 3D (mm).
     QVector3D selectionPivot() const;
     QHash<QString, double> m_movePipeZ, m_moveBase;

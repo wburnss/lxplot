@@ -1008,7 +1008,53 @@ Item {
         onCanceled: { if (moved) plan.endMove(); uuid = ""; moved = false; aimingDrag = false }
         cursorShape: stage.aiming ? Qt.CrossCursor : uuid !== "" && moved ? Qt.ClosedHandCursor : Qt.ArrowCursor
         // The wheel or the trackpad zooms toward what is under the pointer, not the view's middle.
-        onWheel: (wheel) => stage.zoomAt(wheel.x, wheel.y, wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.pixelDelta.y * 4)
+        // With Alt or AltGr it swings the selected fixtures about their pipe (with Ctrl, about the vertical).
+        property bool turned: false
+        property string turnView: ""
+        property real turnTotal: 0
+        property real turnApplied: 0
+        function endTurn() {
+            if (!turned) return
+            plan.endTurn()
+            turned = false
+        }
+        onWheel: (wheel) => {
+            // With nothing selected, the one under the pointer.
+            if (win.turnKey(wheel.modifiers) && plan.selection.length === 0 && uuid === "") {
+                const hit = stage.pickAt(wheel.x, wheel.y)
+                const id = hit.objectHit && hit.objectHit.uuid !== undefined ? hit.objectHit.uuid : ""
+                if (id !== "" && plan.isFixture(id)) plan.select(id, false)
+            }
+            if (win.turnKey(wheel.modifiers) && plan.selection.length > 0 && uuid === "") {
+                // On Windows AltGr comes as Ctrl+Alt.
+                const about = (wheel.modifiers & Qt.ControlModifier) && !backend.altGrHeld() ? "top" : "pipe"
+                if (turned && about !== turnView) endTurn()
+                if (!turned) { plan.beginTurn(about); turned = true; turnView = about; turnTotal = 0 }
+                // Alt makes some systems turn the wheel's way sideways.
+                const px = Math.abs(wheel.pixelDelta.y) >= Math.abs(wheel.pixelDelta.x) ? wheel.pixelDelta.y : wheel.pixelDelta.x
+                const ad = Math.abs(wheel.angleDelta.y) >= Math.abs(wheel.angleDelta.x) ? wheel.angleDelta.y : wheel.angleDelta.x
+                turnTotal += px !== 0 ? px * 0.5 : ad / 8
+                const step = (wheel.modifiers & Qt.ShiftModifier) ? 15 : 1
+                turnApplied = Math.round(turnTotal / step) * step
+                plan.turnBy(turnApplied)
+                return
+            }
+            stage.zoomAt(wheel.x, wheel.y, wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.pixelDelta.y * 4)
+        }
+        Connections {
+            target: backend
+            function onAltReleased() { grab.endTurn() }
+        }
+    }
+    // The angle while turning.
+    Label {
+        visible: grab.turned
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.margins: 8
+        text: (grab.turnApplied > 0 ? "+" : "") + grab.turnApplied + "°"
+        font.pixelSize: 13
+        color: stage.ink
     }
     // Nearer (`delta` > 0) or farther, about the point under (x, y): what hits
     // there, else the floor, else the view's middle. The camera and the point

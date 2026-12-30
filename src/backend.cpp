@@ -22,6 +22,11 @@
 #include "cad.h"
 
 bool Backend::eventFilter(QObject *watched, QEvent *event) {
+    // Its release goes to another window: held no more here.
+    if (event->type() == QEvent::WindowDeactivate && watched->isWindowType()) {
+        m_altGr = false;
+        emit altReleased();
+    }
     // macOS hands over a file double-clicked in the Finder as an event, never as an argument.
     if (event->type() == QEvent::FileOpen && watched == QCoreApplication::instance()) {
         const QString file = static_cast<QFileOpenEvent *>(event)->file();
@@ -56,7 +61,7 @@ bool Backend::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
-    if (key->key() == Qt::Key_Alt && event->type() == QEvent::KeyRelease && !key->isAutoRepeat() && watched->isWindowType()) {
+    if ((key->key() == Qt::Key_Alt || key->key() == Qt::Key_AltGr) && event->type() == QEvent::KeyRelease && !key->isAutoRepeat() && watched->isWindowType()) {
         emit altReleased();
         return QObject::eventFilter(watched, event);
     }
