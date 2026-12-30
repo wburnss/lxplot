@@ -4,6 +4,7 @@
 #include "sheetimage.h"
 
 #include <QCoreApplication>
+#include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
 
@@ -21,6 +22,14 @@
 #include "cad.h"
 
 bool Backend::eventFilter(QObject *watched, QEvent *event) {
+    // macOS hands over a file double-clicked in the Finder as an event, never as an argument.
+    if (event->type() == QEvent::FileOpen && watched == QCoreApplication::instance()) {
+        const QString file = static_cast<QFileOpenEvent *>(event)->file();
+        if (file.isEmpty())
+            return QObject::eventFilter(watched, event);
+        emit openAsked(file);
+        return true;
+    }
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)
         return QObject::eventFilter(watched, event);
     auto *key = static_cast<QKeyEvent *>(event);

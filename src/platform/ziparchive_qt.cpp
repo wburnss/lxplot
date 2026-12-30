@@ -1,5 +1,5 @@
 // GDTF and MVR archives through Qt's own zip reader and writer, where
-// libarchive is not at hand (Windows). Same behaviour as ziparchive.cpp.
+// libarchive is not at hand (Windows, macOS). Same behaviour as ziparchive.cpp.
 #include "ziparchive.h"
 
 #include <QBuffer>

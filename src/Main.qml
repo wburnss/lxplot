@@ -364,6 +364,17 @@ ApplicationWindow {
         if (plan.dirty) { afterSave = action; quitDialog.open() }
         else carryOn(action)
     }
+    // A file double-clicked in the Finder: the last plan is not offered then.
+    Connections {
+        target: backend
+        function onOpenAsked(path) {
+            offerLast.stop()
+            lastDialog.close()
+            win.raise()
+            win.requestActivate()
+            win.guarded("open:" + path)
+        }
+    }
     function placeAtPointer() {
         if (placeType === "") return
         const p = planArea.pointerInside ? planView.toPlan(planArea.pointerX, planArea.pointerY)
