@@ -170,8 +170,26 @@ ColumnLayout {
         Layout.preferredHeight: panel.listHeight >= 0 ? panel.listHeight : panel.autoListHeight
         clip: true
         interactive: contentHeight > height
-        model: panel.rows
         ScrollBar.vertical: ScrollBar {}
+
+        // Given by hand: a new model takes the list back to its top, and one
+        // comes with every change to the plan. It stays where it was.
+        function refill() {
+            const y = contentY
+            model = panel.rows
+            forceLayout()
+            contentY = Math.max(0, Math.min(y, contentHeight - height))
+        }
+        Component.onCompleted: refill()
+        Connections {
+            target: panel
+            function onRowsChanged() { layerList.refill() }
+            // The layer being named, one just added among them, comes into view.
+            function onEditingChanged() {
+                const at = panel.rows.findIndex(r => r.uuid === panel.editing)
+                if (at >= 0) layerList.positionViewAtIndex(at, ListView.Contain)
+            }
+        }
 
         delegate: Rectangle {
             id: row
@@ -278,7 +296,7 @@ ColumnLayout {
                     ToolTip.delay: 600
                     Popup {
                         id: colorPopup
-                        y: parent.height + 6
+                        y: layerColor.height + 6
                         x: -10
                         padding: 10
                         ColorSwatches {

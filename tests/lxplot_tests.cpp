@@ -8837,6 +8837,34 @@ private slots:
                 QCOMPARE(plan->layerList().size(), before);
                 QVERIFY(plan->layerGroupList().isEmpty());
             }
+            // A click far down the layers' list leaves it where it was scrolled to,
+            // and so does any other change to the plan.
+            {
+                Plan *plan = backend.plan();
+                const QString current = plan->currentLayer();
+                for (int i = 0; i < 14; ++i)
+                    plan->addLayer("Long list " + QString::number(i));
+                auto *list = item(window->contentItem(), "layerList");
+                QVERIFY(list);
+                QTRY_COMPARE(list->property("count").toInt(), int(plan->layerList().size()));
+                const auto scrolled = [&] { return list->property("contentY").toReal(); };
+                list->setProperty("contentY", 200.0);
+                QTRY_VERIFY(item(window->contentItem(), "layerName_7"));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  settled("layerName_7", [](QQuickItem *i) { return QPointF(i->width() / 2, i->height() / 2); }));
+                QTRY_COMPARE(plan->currentLayer(), plan->layerList()[7].uuid);
+                QTest::qWait(100);
+                QCOMPARE(scrolled(), 200.0);
+                plan->setLayerVisible(plan->layerList()[8].uuid, false);
+                QTest::qWait(100);
+                QCOMPARE(scrolled(), 200.0);
+                plan->undo();
+                for (int i = 0; i < 14; ++i)
+                    plan->undo();
+                plan->setCurrentLayer(current);
+                // Shorter than it was scrolled, it goes back to its top.
+                QTRY_COMPARE(scrolled(), 0.0);
+            }
             // A layer's name cut short reads whole under the pointer; one that fits says nothing.
             {
                 Plan *plan = backend.plan();
