@@ -100,6 +100,16 @@ The gear (⚙) at the top right, or F1, opens the user guide inside the app, in 
 | ? or F1 | Shortcuts |
 | Q | Quit |
 
+## Installing on a Mac
+
+For Apple silicon (M1 and later), macOS 14.4 or later. No Terminal needed:
+
+1. Open the `.dmg` from the [latest release](https://github.com/wburnss/lxplot/releases/latest) and drag LXPlot onto Applications.
+2. Double-click LXPlot. macOS says it cannot check it, because it is not signed with an Apple Developer ID: close the message.
+3. In System Settings > Privacy & Security, scroll to Security, click **Open Anyway** (it shows for about an hour after step 2) and confirm.
+
+From then on LXPlot opens with a double click, and so do `.lxplot` and `.lxcad` files. A new version may ask again.
+
 ## Command line
 
 ```sh
@@ -122,11 +132,11 @@ Needs Qt 6 (base, declarative, svg, wayland), libarchive, qt6-quick3d with assim
 ### macOS
 
 ```sh
-brew install qt libarchive pkg-config cmake
+brew install qt cmake
 packaging/macos/build.sh --test   # build-macos/LXPlot.app and LXPlot-<version>-<arch>.dmg
 ```
 
-The same app, with the Mac's own open and save dialogs, the GDTF Share login kept in the Keychain, and the system's language (English or French). Without Omarchy it takes its default dark colors. The app is signed ad hoc, not with a Developer ID, so the first time it is opened with a right click > Open. `.github/workflows/macos.yml` builds the disk image for Apple silicon on GitHub's Mac runners (no Intel build).
+The same app, with the Mac's own open and save dialogs, the GDTF Share login kept in the Keychain, and the system's language (English or French). Without Omarchy it takes its default dark colors. The app is signed ad hoc, not with a Developer ID, so macOS blocks it the first time (see [Installing on a Mac](#installing-on-a-mac)). GDTF and MVR archives are read and written by Qt's own zip code (no libarchive). `.github/workflows/macos.yml` builds the disk image for Apple silicon on GitHub's Mac runners (no Intel build).
 
 ### Windows
 

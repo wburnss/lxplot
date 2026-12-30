@@ -4,6 +4,7 @@
 #include "sheetimage.h"
 
 #include <QCoreApplication>
+#include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
 
@@ -25,6 +26,14 @@ bool Backend::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::WindowDeactivate && watched->isWindowType()) {
         m_altGr = false;
         emit altReleased();
+    }
+    // macOS hands over a file double-clicked in the Finder as an event, never as an argument.
+    if (event->type() == QEvent::FileOpen && watched == QCoreApplication::instance()) {
+        const QString file = static_cast<QFileOpenEvent *>(event)->file();
+        if (file.isEmpty())
+            return QObject::eventFilter(watched, event);
+        emit openAsked(file);
+        return true;
     }
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)
         return QObject::eventFilter(watched, event);

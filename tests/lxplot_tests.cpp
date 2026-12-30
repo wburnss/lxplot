@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -8186,6 +8187,66 @@ private slots:
     }
 
     // A line drawn on the plan (over a PDF, say) made a pipe, then a wall, from the inspector.
+    void windowOpensAFileTheSystemAsksFor() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *library = new Library(dir.path() + "/library");
+        Backend backend(new FakePicker, library);
+        qmlRegisterType<PlanView>("Lxplot", 1, 0, "PlanView");
+        qmlRegisterType<SheetView>("Lxplot", 1, 0, "SheetView");
+        qmlRegisterType<TrussGeometry>("Lxplot", 1, 0, "TrussGeometry");
+        qmlRegisterType<DrapeGeometry>("Lxplot", 1, 0, "DrapeGeometry");
+        qmlRegisterType<PrismGeometry>("Lxplot", 1, 0, "PrismGeometry");
+        qmlRegisterType<DetailGeometry>("Lxplot", 1, 0, "DetailGeometry");
+        qmlRegisterType<PropLook>("Lxplot", 1, 0, "PropLook");
+        qmlRegisterType<UnderlayGeometry>("Lxplot", 1, 0, "UnderlayGeometry");
+        qmlRegisterUncreatableType<Plan>("Lxplot", 1, 0, "Plan", "owned by the backend");
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        // As the Finder asks, on a double click: an event to the application, no argument.
+        const QString first = dir.path() + "/first.lxplot", second = dir.path() + "/second.lxplot";
+        Plan *plan = backend.plan();
+        plan->addPipe(-6000, 0, 6000, 0, 7000, "LX1");
+        QVERIFY(plan->save(first));
+        QVERIFY(plan->save(second));
+        plan->clear();
+        QFileOpenEvent asksFirst(first);
+        QCoreApplication::sendEvent(QCoreApplication::instance(), &asksFirst);
+        QCOMPARE(plan->filePath(), first);
+        QCOMPARE(plan->pipeCount(), 1);
+        // The last plan is not offered over it.
+        auto *offer = window->findChild<QObject *>("offerLast");
+        QVERIFY(offer && !offer->property("running").toBool());
+        // With unsaved work the window asks before leaving it.
+        plan->addPipe(-6000, 2000, 6000, 2000, 7000, "LX2");
+        QVERIFY(plan->dirty());
+        QFileOpenEvent asksSecond(second);
+        QCoreApplication::sendEvent(QCoreApplication::instance(), &asksSecond);
+        auto *quit = window->findChild<QObject *>("quitDialog");
+        QVERIFY(quit);
+        QTRY_VERIFY(quit->property("opened").toBool());
+        QCOMPARE(plan->filePath(), first);
+        // Saved, it goes on to the file asked for.
+        QMetaObject::invokeMethod(quit, "accept");
+        QTRY_COMPARE(plan->filePath(), second);
+        QCOMPARE(plan->pipeCount(), 1);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void windowTurnsALineIntoAPipeOrAWall() {
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");

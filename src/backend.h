@@ -116,6 +116,8 @@ signals:
     void externalChanged();
     void messageChanged();
     void saved(const QString &then);
+    // The system asks for this file (a double click in the Finder).
+    void openAsked(const QString &path);
     void turningChanged();
     void magnetChanged();
     void paperViewChanged();

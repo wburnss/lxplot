@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(lxplot VERSION 6.3.1 LANGUAGES CXX)
+project(lxplot VERSION 6.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,16 +12,12 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Quick3D QuickControls2 Svg Xml Test)
 # The desktop portal's file picker and libsecret's keyring on Linux; Qt
 # Widgets' dialogs and the Keychain on macOS, or the Credential Manager on
-# Windows. Archives through libarchive, or on Windows Qt's own zip code.
+# Windows. Archives through libarchive on Linux, elsewhere Qt's own zip code:
+# Homebrew's libarchive only suits the macOS it was built on.
 if(APPLE OR WIN32)
-  find_package(Qt6 REQUIRED COMPONENTS Widgets)
-  if(WIN32)
-    find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
-  endif()
+  find_package(Qt6 REQUIRED COMPONENTS Widgets CorePrivate)
 else()
   find_package(Qt6 REQUIRED COMPONENTS DBus)
-endif()
-if(NOT WIN32)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(LibArchive REQUIRED IMPORTED_TARGET libarchive)
 endif()
@@ -31,8 +27,10 @@ endif()
 file(GLOB lxplot_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM lxplot_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 if(APPLE)
-  list(REMOVE_ITEM lxplot_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.h)
-  list(APPEND lxplot_sources src/platform/keyring_keychain.cpp src/platform/dialogfilepicker.cpp src/platform/dialogfilepicker.h)
+  list(REMOVE_ITEM lxplot_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.h
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/ziparchive.cpp)
+  list(APPEND lxplot_sources src/platform/keyring_keychain.cpp src/platform/dialogfilepicker.cpp src/platform/dialogfilepicker.h
+       src/platform/ziparchive_qt.cpp)
 elseif(WIN32)
   list(REMOVE_ITEM lxplot_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/portalfilepicker.h
        ${CMAKE_CURRENT_SOURCE_DIR}/src/ziparchive.cpp)
@@ -47,16 +45,13 @@ target_link_libraries(lxplot_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::Quick3D Qt6::QuickControls2 Qt6::Svg Qt6::Xml)
 if(WIN32)
   target_link_libraries(lxplot_core PUBLIC Qt6::Widgets Qt6::CorePrivate advapi32)
-else()
-  target_link_libraries(lxplot_core PUBLIC PkgConfig::LibArchive)
-endif()
-if(APPLE)
-  target_link_libraries(lxplot_core PUBLIC Qt6::Widgets "-framework Security" "-framework CoreFoundation")
+elseif(APPLE)
+  target_link_libraries(lxplot_core PUBLIC Qt6::Widgets Qt6::CorePrivate "-framework Security" "-framework CoreFoundation")
   # Before anything else in every file: Qt's headers call __yield on arm64,
   # which recent Apple clang no longer declares (as in RDM Wizard).
   target_compile_options(lxplot_core PUBLIC -include ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/macos_prefix.h)
-elseif(NOT WIN32)
-  target_link_libraries(lxplot_core PUBLIC Qt6::DBus)
+else()
+  target_link_libraries(lxplot_core PUBLIC Qt6::DBus PkgConfig::LibArchive)
 endif()
 target_compile_options(lxplot_core PUBLIC -Wall -Wextra)
 

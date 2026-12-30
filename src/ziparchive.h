@@ -7,7 +7,8 @@
 #include <QStringList>
 
 // GDTF and MVR files are both ZIP archives. These read and write them through
-// libarchive, which every Arch system already has.
+// libarchive, which every Arch system already has, or Qt's zip code on Windows
+// and macOS (platform/ziparchive_qt.cpp).
 namespace Zip {
 
 // The names of every file in the archive, or an empty list when it can't be read.
