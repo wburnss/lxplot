@@ -57,6 +57,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 
 - **Les calques** (le panneau près du plan) classent projecteurs, perches et formes. Ce qui est nouveau va dans le calque courant.
 - Un calque masqué disparaît du plan, de la 3D et du PDF : on peut ainsi imprimer chaque calque seul. **Alt+clic** sur l'œil d'un calque l'affiche seul ; à nouveau, les affiche tous.
+- **Ctrl+H** (Cmd+H sur Mac) masque la sélection seule, quel que soit son calque : plus de plan, de 3D ni de PDF, et son poids sort des charges, comme pour un calque masqué. **Ctrl+Maj+H**, ou le bouton au-dessus des calques, réaffiche tout.
 - **Les groupes de calques** affichent ou masquent plusieurs calques d'un coup : **Grouper** au-dessus de la liste, ou **Grouper avec d'autres calques…** dans le menu d'un calque, puis coche les calques. L'œil du groupe les masque tous ; réaffiché, chaque calque est comme avant. Un clic sur le groupe le replie, **Alt+clic** sur son œil l'affiche seul.
 - Un projecteur, une perche, une forme ou un calque peut avoir une **couleur** : sur le plan et le PDF, le projecteur est cerné de cette couleur et rempli d'une teinte plus claire ; en 3D, son corps et son faisceau la prennent.
 
@@ -136,6 +137,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 | Espace | Accrocher le type choisi sous le pointeur |
 | P · S · M · H | Perche ou truss · formes · mètre · moteur |
 | Ctrl+G · Ctrl+Maj+G | Grouper · retirer un niveau |
+| Ctrl+H · Ctrl+Maj+H | Masquer la sélection · réafficher tout ce qui est masqué |
 | Alt+G · Alt+Maj+G | Entrer dans un groupe, suivant · remonter |
 | Alt+clic | Un élément hors de son groupe ; sur l'œil d'un calque, ce calque seul |
 | R | Tourner dans la vue sous le pointeur |

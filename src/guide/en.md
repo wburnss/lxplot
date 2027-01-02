@@ -57,6 +57,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 
 - **Layers** (the panel by the plan) sort fixtures, pipes and shapes. New things go in the current layer.
 - A hidden layer is left off the plan, the 3D view and the PDF, so each layer can be printed on its own. **Alt+click** on a layer's eye shows it alone; again shows them all.
+- **Ctrl+H** (Cmd+H on a Mac) hides the selection alone, whatever its layer: off the plan, the 3D view and the PDF, its weight out of the loads, as with a hidden layer. **Ctrl+Shift+H**, or the button over the layers, shows it all again.
 - **Layer groups** show or hide several layers at once: **Group** over the list, or **Group with other layers…** in a layer's menu, then tick the layers. The group's eye hides them all; shown again, each layer is as it was. A click on the group folds it, **Alt+click** on its eye shows it alone.
 - A fixture, pipe, shape or layer can have a **color**: on the plan and the PDF a fixture is outlined in it and filled with a paler tint; in 3D its body and beam take it.
 
@@ -136,6 +137,7 @@ This guide walks through the app. The **?** key lists every shortcut.
 | Space | Hang the chosen fixture type under the pointer |
 | P · S · M · H | Pipe or truss · shapes · tape · hoist |
 | Ctrl+G · Ctrl+Shift+G | Group · take off a level |
+| Ctrl+H · Ctrl+Shift+H | Hide the selection · show all that is hidden again |
 | Alt+G · Alt+Shift+G | Into a group, on · back up |
 | Alt+click | One thing out of its group; on a layer's eye, that layer alone |
 | R | Turn in the view under the pointer |

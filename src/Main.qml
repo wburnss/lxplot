@@ -441,6 +441,12 @@ ApplicationWindow {
         onActivated: plan.paste((win.mode === 0 || win.mode === 4) && planArea.pointerInside ? planView.toPlan(planArea.pointerX, planArea.pointerY) : undefined)
     }
     Shortcut { sequence: "Ctrl+A"; enabled: !win.typing; onActivated: plan.selectAll() }
+    // On a Mac, Cmd+H.
+    Shortcut {
+        sequence: "Ctrl+H"; enabled: !win.typing
+        onActivated: if (!plan.hideSelection()) backend.say(qsTr("Select what to hide first"))
+    }
+    Shortcut { sequence: "Ctrl+Shift+H"; enabled: !win.typing; onActivated: plan.showHidden() }
     Shortcut { sequence: "Ctrl+G"; enabled: !win.typing; onActivated: plan.groupSelection() }
     Shortcut { sequence: "Ctrl+Shift+G"; enabled: !win.typing; onActivated: plan.ungroupSelection() }
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: plan.selectSameType() }
@@ -1417,6 +1423,14 @@ ApplicationWindow {
                                     onTriggered: plan.scaleLabel(plan.selection[0], plan.selectionInfo.shape, 0.8)
                                 }
                                 MenuSeparator {}
+                                MenuItem { objectName: "hideItem"; text: qsTr("Hide"); enabled: planMenu.any; onTriggered: plan.hideSelection() }
+                                MenuItem {
+                                    readonly property int hidden: plan.revision >= 0 ? plan.hiddenCount() : 0
+                                    visible: hidden > 0
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Show the %1 hidden things again").arg(hidden)
+                                    onTriggered: plan.showHidden()
+                                }
                                 MenuItem { text: qsTr("Delete"); enabled: planMenu.any; onTriggered: plan.deleteSelection() }
                             }
 
@@ -4624,6 +4638,7 @@ ApplicationWindow {
                     { keys: "D", action: qsTr("Spread along the pipe") },
                     { keys: "T", action: qsTr("Select all of the same type") },
                     { keys: "Ctrl+A", action: qsTr("Select everything") },
+                    { keys: "Ctrl+H", action: qsTr("Hide the selection everywhere; Ctrl+Shift+H shows all that is hidden again") },
                     { keys: "N", action: qsTr("Number fixtures") },
                     { keys: "A", action: qsTr("Patch fixtures") },
                     { keys: "U", action: qsTr("Unpatch") },

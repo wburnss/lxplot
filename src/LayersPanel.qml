@@ -162,6 +162,18 @@ ColumnLayout {
             onClicked: panel.editing = plan.addLayer()
         }
     }
+    // What is hidden one by one (Ctrl+H): here, or it could be forgotten.
+    Button {
+        objectName: "showHidden"
+        readonly property int hidden: plan.revision >= 0 ? plan.hiddenCount() : 0
+        Layout.fillWidth: true
+        visible: hidden > 0
+        text: qsTr("Show the %1 hidden things again").arg(hidden)
+        font.pixelSize: 12
+        implicitHeight: 32
+        focusPolicy: Qt.NoFocus
+        onClicked: plan.showHidden()
+    }
 
     ListView {
         id: layerList

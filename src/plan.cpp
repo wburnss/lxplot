@@ -2682,6 +2682,50 @@ void Plan::dropHiddenFromSelection() {
     }
 }
 
+QStringList Plan::hiddenItems() const {
+    QStringList list;
+    if (m_hidden.isEmpty())
+        return list;
+    const auto take = [&](const auto &items) {
+        for (const auto &item : items)
+            if (m_hidden.contains(item.uuid))
+                list.append(item.uuid);
+    };
+    take(m_fixtures);
+    take(m_pipes);
+    take(m_tapes);
+    list.sort();
+    return list;
+}
+
+bool Plan::hideSelection() {
+    QSet<QString> hide;
+    const auto take = [&](const auto &items) {
+        for (const auto &item : items)
+            if (m_selection.contains(item.uuid))
+                hide.insert(item.uuid);
+    };
+    take(m_fixtures);
+    take(m_pipes);
+    take(m_tapes);
+    if (hide.isEmpty())
+        return false;
+    checkpoint();
+    m_hidden.unite(hide);
+    m_selection.clear();
+    emit selectionChanged();
+    commit();
+    return true;
+}
+
+void Plan::showHidden() {
+    if (hiddenItems().isEmpty())
+        return;
+    checkpoint();
+    m_hidden.clear();
+    commit();
+}
+
 void Plan::setLayerVisible(const QString &uuid, bool visible) {
     for (Layer &l : m_layers)
         if (l.uuid == uuid && l.visible != visible) {
@@ -6377,6 +6421,10 @@ QJsonObject Plan::toJson() const {
                      o.insert(it.key(), it.value());
              return o.isEmpty() ? QJsonValue() : QJsonValue(o);
          }()},
+        {QStringLiteral("hidden"), [this] {
+             const QStringList l = hiddenItems();
+             return l.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(l));
+         }()},
         {QStringLiteral("sheetPages"), QJsonArray::fromStringList(m_sheetPages)},
         {QStringLiteral("sheetLabelUnits"), QStringLiteral("paper")},
         {QStringLiteral("freeScale"), m_freeScales.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList([this] {
@@ -6627,6 +6675,9 @@ bool Plan::fromJson(const QJsonObject &json, QString *error) {
         emit propModelsChanged();
     m_title = json.value(QStringLiteral("title")).toString();
     m_venue = json.value(QStringLiteral("venue")).toString();
+    m_hidden.clear();
+    for (const QJsonValue &v : json.value(QStringLiteral("hidden")).toArray())
+        m_hidden.insert(v.toString());
     m_dateShown = json.value(QStringLiteral("dateShown")).toBool(true); // plans from before show it
     m_contacts.clear();
     m_contactsShown = false;
@@ -6959,6 +7010,7 @@ void Plan::clear() {
     m_sheetOffsets.clear();
     m_portraitPages.clear();
     m_pageLooks.clear();
+    m_hidden.clear();
     m_legendRotations.clear();
     m_sheetNotes.clear();
     m_pageImages.clear();

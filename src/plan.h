@@ -599,9 +599,9 @@ public:
     Q_INVOKABLE void moveLayerGroup(const QString &group, int by);
     // Whether a fixture's layer is shown.
     // While a sheet page is drawn, also not hidden on that page (Plan::PageScope).
-    bool isVisible(const Fixture &f) const { return layerVisible(f.layer) && !hiddenOnPage(f.uuid, f.layer); }
-    bool isVisible(const Pipe &p) const { return layerVisible(p.layer) && !hiddenOnPage(p.uuid, p.layer); }
-    bool isVisible(const Tape &t) const { return layerVisible(t.layer) && !hiddenOnPage(t.uuid, t.layer); }
+    bool isVisible(const Fixture &f) const { return layerVisible(f.layer) && !m_hidden.contains(f.uuid) && !hiddenOnPage(f.uuid, f.layer); }
+    bool isVisible(const Pipe &p) const { return layerVisible(p.layer) && !m_hidden.contains(p.uuid) && !hiddenOnPage(p.uuid, p.layer); }
+    bool isVisible(const Tape &t) const { return layerVisible(t.layer) && !m_hidden.contains(t.uuid) && !hiddenOnPage(t.uuid, t.layer); }
     bool layerVisible(const QString &uuid) const;
     // The fixture's own color, or else its layer's; empty when neither has one.
     QString colorOf(const Fixture &f) const;
@@ -1218,6 +1218,11 @@ public:
     Q_INVOKABLE void selectFixturesIn(double x1, double y1, double x2, double y2, bool additive = false);
     Q_INVOKABLE void selectFixtures(const QStringList &uuids, bool additive = false);
     Q_INVOKABLE void selectAll();
+    // The selection left off every view and page, as a hidden layer is, until
+    // shown again; false when nothing in it can be (hoists go with their pipe).
+    Q_INVOKABLE bool hideSelection();
+    Q_INVOKABLE void showHidden();
+    Q_INVOKABLE int hiddenCount() const { return int(hiddenItems().size()); }
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void selectSameType();
 
@@ -1723,6 +1728,9 @@ private:
     QHash<QString, double> m_blockWidths; // only those not 1
     QHash<QString, double> m_blockHeights; // paper mm, only those set
     QHash<QString, QPointF> m_sheetOffsets;
+    // What is hidden one by one, everywhere.
+    QSet<QString> m_hidden;
+    QStringList hiddenItems() const; // only those still there, sorted
     // Each drawing page's own name, line weights and what it hides; only those set.
     QHash<QString, PageLook> m_pageLooks;
     mutable const PageLook *m_page = nullptr;

@@ -7521,6 +7521,42 @@ private slots:
         QVERIFY2(curved > straight * 1.5, qPrintable(QString("%1 vs %2").arg(curved).arg(straight)));
     }
 
+    void selectionHidesOneByOne() {
+        QTemporaryDir dir;
+        Library library(dir.path());
+        Plan plan(&library);
+        QVERIFY(!plan.hideSelection()); // nothing selected
+        const QString a = plan.addPipe(-2000, 0, 2000, 0, 6000);
+        const QString b = plan.addPipe(-2000, 3000, 2000, 3000, 6000);
+        const QString box = plan.addShape("box", -500, 5000, 500, 6000);
+        plan.select(a);
+        plan.select(box, true);
+        QVERIFY(plan.hideSelection());
+        QCOMPARE(plan.hiddenCount(), 2);
+        QVERIFY(plan.selection().isEmpty());
+        // Off the plan, not clicked nor taken with the rest; what shares its layer stays.
+        QVERIFY(!plan.pipeAt(0, 0).value("visible").toBool());
+        QVERIFY(plan.pipeAt(1, 0).value("visible").toBool());
+        QVERIFY(plan.itemAt(0, 0, 20).isEmpty());
+        plan.selectAll();
+        QCOMPARE(plan.selection(), QStringList{b});
+        // Kept in the file, undone and redone as any change.
+        QVERIFY(plan.save(dir.path() + "/hidden.lxplot"));
+        Plan again(&library);
+        QVERIFY(again.load(dir.path() + "/hidden.lxplot"));
+        QCOMPARE(again.hiddenCount(), 2);
+        again.clear();
+        QCOMPARE(again.hiddenCount(), 0);
+        plan.undo();
+        QCOMPARE(plan.hiddenCount(), 0);
+        QCOMPARE(plan.itemAt(0, 0, 20), a);
+        plan.redo();
+        QCOMPARE(plan.hiddenCount(), 2);
+        plan.showHidden();
+        QCOMPARE(plan.hiddenCount(), 0);
+        QCOMPARE(plan.itemAt(0, 0, 20), a);
+    }
+
     void trussesPickedOverImportedModels() {
         QTemporaryDir dir;
         Library library(dir.path());
@@ -8678,6 +8714,18 @@ private slots:
         QTRY_VERIFY(!patch->property("visible").toBool());
         QCOMPARE(backend.plan()->fixtures().first().universe, 2);
         QCOMPARE(backend.plan()->fixtures().first().address, 10);
+        // Ctrl+H hides the selection, a button over the layers says so; Ctrl+Shift+H shows it again.
+        auto *showHidden = window->findChild<QQuickItem *>("showHidden");
+        QVERIFY(showHidden && !showHidden->isVisible());
+        backend.plan()->select(backend.plan()->fixtures().first().uuid);
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QCOMPARE(backend.plan()->hiddenCount(), 1);
+        QTRY_VERIFY(showHidden->isVisible());
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(backend.plan()->hiddenCount(), 0);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        backend.plan()->select(backend.plan()->fixtures().first().uuid);
 
         // Typing in a dialog doesn't trigger single-key shortcuts: the N and A above went into the field.
         QCOMPARE(backend.plan()->pipeCount(), 1);

@@ -77,6 +77,7 @@ The gear (⚙) at the top right, or F1, opens the user guide inside the app, in 
 | D | Spread the selected fixtures along their pipe |
 | T | Select all of the same type |
 | Ctrl+A | Select everything |
+| Ctrl+H, Ctrl+Shift+H | Hide the selection everywhere, show all that is hidden again (Cmd on a Mac) |
 | N | Number fixtures: in the order they were clicked (Shift+click to add each), else downstage pipe first, left to right; patching (A) follows the clicks too, else the Fixture IDs |
 | A | Patch fixtures from a universe.address |
 | U | Unpatch |
