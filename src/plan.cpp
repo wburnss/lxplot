@@ -118,6 +118,10 @@ QJsonObject pipeToJson(const Pipe &p) {
         o.insert(QStringLiteral("rise"), p.rise);
     if (p.isStand())
         o.insert(QStringLiteral("base"), p.base);
+    if (!p.bar.isEmpty()) {
+        o.insert(QStringLiteral("bar"), p.bar);
+        o.insert(QStringLiteral("barLength"), p.barLength);
+    }
     if (p.kgPerMeter > 0 && p.truss.isEmpty())
         o.insert(QStringLiteral("kgPerMeter"), p.kgPerMeter);
     if (p.hangs)
@@ -339,6 +343,10 @@ Pipe pipeFromJson(const QJsonObject &o) {
     p.rise = o.value(QStringLiteral("rise")).toDouble();
     if (StandBase::find(o.value(QStringLiteral("base")).toString()))
         p.base = o.value(QStringLiteral("base")).toString();
+    if (HangingBar::find(o.value(QStringLiteral("bar")).toString())) {
+        p.bar = o.value(QStringLiteral("bar")).toString();
+        p.barLength = o.value(QStringLiteral("barLength")).toDouble();
+    }
     p.kgPerMeter = std::max(0.0, o.value(QStringLiteral("kgPerMeter")).toDouble());
     p.hangs = o.value(QStringLiteral("hangs")).toBool();
     if (TrussModel::find(o.value(QStringLiteral("truss")).toString())) {

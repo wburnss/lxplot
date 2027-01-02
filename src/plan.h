@@ -43,6 +43,8 @@ struct StandBase {
     static const QList<StandBase> &all();
 };
 
+struct HangingBar;
+
 struct Pipe {
     QString uuid;
     QString name;
@@ -78,6 +80,10 @@ struct Pipe {
     // A floor stand: a tube standing on this round base (a StandBase id), a
     // and b together, `rise` its tube; fixtures stand on its top.
     QString base;
+    // A piece of a hanging bar (a HangingBar id) `barLength` mm long: its
+    // stems and crossbars are pipes, in a group of their own.
+    QString bar;
+    double barLength = 0;
     // How high a stand's top can be set above what its base stands on, mm.
     static constexpr double kStandLowest = 1250, kStandHighest = 2500;
 
@@ -1052,6 +1058,18 @@ public:
     // A floor stand at (x, y): an ASD EX 50 tube on a round base, its top
     // `top` mm up (1.25 to 2.5 m); what is put on it stands on its top.
     Q_INVOKABLE QString addStand(double x, double y, double top = 2000);
+    // The hanging bars, as `trussModels` gives trusses, and the lengths of one.
+    Q_INVOKABLE QVariantList hangingBars() const;
+    Q_INVOKABLE QVariantList barLengths(const QString &id) const;
+    // Where a hanging bar put down at (x, y) goes: along the lower chord or
+    // the pipe nearest within `tolerance`, else free, 6 m up, turned `angle`.
+    // Over a chord a T's crossbars are `angle` degrees from it; an H, on its two clamps, along it.
+    // { x1, y1, x2, y2, height (of the tube it is clamped on), pipe, snapped }.
+    Q_INVOKABLE QVariantMap barSnap(double x, double y, const QString &id, double angle, double tolerance) const;
+    Q_INVOKABLE QString addHangingBar(const QString &id, double length, double x, double y, double angle = 0, double tolerance = 300);
+    // Put down on a ladder of the same kind, it goes on under it instead.
+    // The same pointed at in an elevation; empty when it points at nothing to hang it on.
+    Q_INVOKABLE QString addHangingBarInView(const QString &view, const QString &id, double length, double u, double v, double tolerance);
     // With `anyChord`, on whichever chord of a truss is nearest (Alt), not only its lowest.
     Q_INVOKABLE QString addFixture(const QString &type, const QString &mode, double x, double y, bool anyChord = false);
     Q_INVOKABLE QString addTape(double x1, double y1, double x2, double y2);
@@ -1530,6 +1548,13 @@ public:
         double alongAt(double z) const { return b.z() == a.z() ? 0 : std::clamp((z - a.z()) / (b.z() - a.z()), 0.0, 1.0); }
     };
     static QList<Chord> chordsOf(const Pipe &p);
+    // A hanging bar along `chord`, its middle nearest `t` along it, and laid down (bars.cpp).
+    static QVariantMap barOn(const Chord &chord, double t, const HangingBar &bar, double angle, const QString &pipe);
+    QString layBar(const HangingBar &bar, double length, const QVariantMap &at);
+    // A ladder already there made longer by `length`, its pieces going on down.
+    QString extendBar(const HangingBar &bar, const QString &group, double length);
+    // The pipe a hanging bar's stem is clamped on: its index, or -1.
+    int barHost(const Pipe &stem) const;
     // Which each is, in words: "downstage, audience's left".
     QStringList chordLabels(const Pipe &p) const;
     // The one a fixture is on, or -1.

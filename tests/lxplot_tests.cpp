@@ -7557,6 +7557,114 @@ private slots:
         QCOMPARE(plan.itemAt(0, 0, 20), a);
     }
 
+    void hangingBarsHoldFixtures() {
+        Fixture_ f;
+        Plan &plan = f.plan;
+        const QString truss = plan.addPipe(-3000, 0, 3000, 0, 6000, "Truss");
+        plan.select(truss);
+        plan.setSelected("truss", "asd-sc500");
+        plan.addHoist(-2500, 0, 400);
+        plan.addHoist(2500, 0, 400);
+        QCOMPARE(plan.structureLoads().size(), 1);
+        const double bare = plan.structureLoads().first().kg;
+        // A 2 m T under the downstage lower chord: its tube's middle is 25 over the trim.
+        const QString t = plan.addHangingBar("asd-bar-t", 2000, 500, -260, 0, 300);
+        QVERIFY(!t.isEmpty());
+        QList<const Pipe *> rungs, stems;
+        for (const Pipe &p : plan.pipes())
+            if (p.bar == "asd-bar-t")
+                (Plan::isTower(p) ? stems : rungs).append(&p);
+        QCOMPARE(rungs.size(), 4);
+        QCOMPARE(stems.size(), 1);
+        QVERIFY(std::abs(rungs[0]->a.y() + 248.5) < 1);
+        QCOMPARE(qRound(rungs[0]->trueLength()), 500);
+        QCOMPARE(qRound(rungs[0]->height), 6025 - 440);
+        QCOMPARE(qRound(rungs[3]->height), 6025 - 1940);
+        QCOMPARE(qRound(stems[0]->height), 6025 - 40);
+        QCOMPARE(qRound(stems[0]->height + stems[0]->rise), 6025 - 2040);
+        QVERIFY(!rungs[0]->group.isEmpty() && rungs[0]->group == stems[0]->group);
+        // Its weight is on the truss's hoists, still one structure of the truss's name.
+        QCOMPARE(plan.structureLoads().size(), 1);
+        Plan::StructureLoad load = plan.structureLoads().first();
+        QVERIFY2(load.ok, qPrintable(load.error));
+        QCOMPARE(load.name, QString("Truss"));
+        const double tubes = (4 * 0.5 + 2.0) * 1.5; // ø 48.3 × 4, about 1.5 kg/m
+        QVERIFY2(std::abs(load.kg - bare - tubes) < 0.5, qPrintable(QString("%1 %2").arg(load.kg).arg(bare)));
+        QVERIFY(std::abs(load.hoists[0].kg + load.hoists[1].kg - load.kg) < 1);
+        QVERIFY(load.hoists[1].kg > load.hoists[0].kg); // nearer that one
+        // A fixture on its lowest crossbar, from the front.
+        const int before = int(plan.fixtures().size());
+        plan.addFixtureInView("front", "Acme@Probe@1.gdtf", "", 600, 4085 - 100, 200);
+        QCOMPARE(int(plan.fixtures().size()), before + 1);
+        QCOMPARE(plan.fixtures().last().pipe, rungs[3]->uuid);
+        // Two lengths of H: a crossbar under its head, then one a metre; both stems clamped.
+        for (double l : {1000.0, 3000.0}) {
+            const qsizetype had = plan.pipes().size();
+            QVERIFY(!plan.addHangingBarInView("front", "asd-bar-h", l, -1000, 6025, 300).isEmpty());
+            QCOMPARE(plan.pipes().size(), had + qRound(l / 1000) + 1 + 2);
+            QCOMPARE(qRound(plan.pipes()[had].trueLength()), 800);
+            QCOMPARE(qRound(plan.pipes()[had].height), 6025 - 150);
+            QCOMPARE(qRound(plan.pipes().last().height + plan.pipes().last().rise), 6025 - 250 - qRound(l));
+            load = plan.structureLoads().first();
+            QCOMPARE(plan.structureLoads().size(), 1);
+            QVERIFY2(load.ok, qPrintable(load.error));
+            plan.undo();
+            QCOMPARE(plan.pipes().size(), had);
+        }
+        // A ladder made longer, from the front then from above: one bar still, one undo each.
+        {
+            const qsizetype had = plan.pipes().size();
+            const QString ladder = plan.addHangingBarInView("front", "asd-bar-h", 2000, -1000, 6025, 300);
+            QCOMPARE(plan.addHangingBarInView("front", "asd-bar-h", 1000, -1000, 6025 - 1150, 300), ladder);
+            QCOMPARE(plan.pipes().size(), had + 4 + 2);
+            QCOMPARE(plan.addHangingBar("asd-bar-h", 2000, -1000, -250, 0, 300), ladder);
+            QCOMPARE(plan.pipes().size(), had + 6 + 2);
+            QList<int> heights;
+            for (qsizetype i = had; i < plan.pipes().size(); ++i) {
+                const Pipe &p = plan.pipes()[i];
+                QCOMPARE(p.barLength, 5000.0);
+                QCOMPARE(p.group, plan.pipes()[had].group);
+                if (Plan::isTower(p))
+                    QCOMPARE(qRound(p.height + p.rise), 6025 - 5250);
+                else
+                    heights.append(qRound(6025 - p.height));
+            }
+            std::sort(heights.begin(), heights.end());
+            QCOMPARE(heights, (QList<int>{150, 1150, 2150, 3150, 4150, 5150}));
+            load = plan.structureLoads().first();
+            QVERIFY2(load.ok, qPrintable(load.error));
+            plan.addHangingBar("asd-bar-h", 10000, -1000, -250, 0, 300); // ten at most
+            QCOMPARE(plan.pipes().size(), had + 11 + 2);
+            for (int i = 0; i < 4; ++i)
+                plan.undo();
+            QCOMPARE(plan.pipes().size(), had);
+        }
+        // Near the end of what it hangs on, both its clamps stay on it.
+        const QVariantMap edge = plan.barSnap(3000, -250, "asd-bar-h", 0, 300);
+        QVERIFY(edge.value("x2").toDouble() <= 2951);
+        QVERIFY(edge.value("snapped").toBool());
+        QVERIFY(!plan.barSnap(0, 9000, "asd-bar-t", 0, 300).value("snapped").toBool());
+        QVERIFY(plan.addHangingBarInView("front", "asd-bar-t", 1000, 0, 1000, 100).isEmpty());
+        // On a plain pipe too, turned across it.
+        plan.addPipe(-2000, 4000, 2000, 4000, 5000, "Pipe");
+        plan.addHangingBar("asd-bar-t", 1000, 0, 4000, 90, 300);
+        const Pipe &last = plan.pipes().last(), &rung = plan.pipes()[plan.pipes().size() - 2];
+        QCOMPARE(qRound(last.height), 4960);
+        QVERIFY(std::abs(rung.a.x() - rung.b.x()) < 1);
+        // Listed as one thing, and kept in the file.
+        int listed = 0;
+        for (const auto &at : plan.positions())
+            for (const auto &item : at.structure)
+                listed += item.label.contains("ASD") && item.label.contains("T bar") ? item.count : 0;
+        QCOMPARE(listed, 2);
+        QTemporaryDir dir;
+        QVERIFY(plan.save(dir.path() + "/bars.lxplot"));
+        Plan again(&f.library);
+        QVERIFY(again.load(dir.path() + "/bars.lxplot"));
+        QCOMPARE(again.pipes().last().bar, QString("asd-bar-t"));
+        QCOMPARE(again.pipes().last().barLength, 1000.0);
+    }
+
     void trussesPickedOverImportedModels() {
         QTemporaryDir dir;
         Library library(dir.path());
@@ -9421,8 +9529,53 @@ private slots:
             QTest::qWait(100);
             tap("makerAll");
             tap("shapeAll");
-            QTRY_COMPARE(list->property("count").toInt(), 1 + int(TrussModel::catalogue().size()));
+            QTRY_COMPARE(list->property("count").toInt(), 1 + int(TrussModel::catalogue().size() + HangingBar::all().size()));
             tap("trussCurrent");
+            QTRY_VERIFY(!list->isVisible());
+        }
+        // A hanging bar, picked among ASD's: clicked down whole, a group of its tubes.
+        {
+            auto *list = item(window->contentItem(), "trussList");
+            auto press = [&](const QString &name) {
+                auto *it = item(window->contentItem(), name);
+                QVERIFY2(it && it->isVisible(), qPrintable(name));
+                QTest::mouseClick(window, Qt::LeftButton, {}, it->mapToScene(QPointF(it->width() / 2, it->height() / 2)).toPoint());
+            };
+            press("trussCurrent");
+            QTRY_VERIFY(list->isVisible());
+            QTest::qWait(100);
+            press("makerASD");
+            press("shapebar");
+            QTRY_COMPARE(list->property("count").toInt(), 1 + 2);
+            QTest::qWait(100);
+            if (!qEnvironmentVariableIsEmpty("LXPLOT_SHOTS"))
+                window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/bars.png");
+            press("truss_asd-bar-h");
+            QTRY_VERIFY(!list->isVisible());
+            // How many elements, asked for: three to begin with, one less.
+            auto *elements = item(window->contentItem(), "ladderElements");
+            QTRY_VERIFY(elements && elements->isVisible());
+            QTest::qWait(100);
+            QCOMPARE(elements->property("value").toInt(), 3);
+            auto *less = elements->property("down").value<QObject *>()->property("indicator").value<QQuickItem *>();
+            QTest::mouseClick(window, Qt::LeftButton, {}, less->mapToScene(QPointF(less->width() / 2, less->height() / 2)).toPoint());
+            QCOMPARE(elements->property("value").toInt(), 2);
+            if (!qEnvironmentVariableIsEmpty("LXPLOT_SHOTS"))
+                window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/ladder.png");
+            QCOMPARE(window->property("drawLength").toDouble(), 2000.0);
+            const int had = backend.plan()->pipeCount();
+            QTest::mouseClick(window, Qt::LeftButton, {}, area->mapToScene(QPointF(area->width() / 2, area->height() / 3)).toPoint());
+            QCOMPARE(backend.plan()->pipeCount(), had + 5); // three crossbars, two stems
+            QCOMPARE(backend.plan()->pipes().last().bar, QString("asd-bar-h"));
+            QCOMPARE(backend.plan()->selection().size(), 5);
+            QCOMPARE(window->property("tool").toString(), QString("pipe"));
+            backend.plan()->undo();
+            QCOMPARE(backend.plan()->pipeCount(), had);
+            press("trussCurrent");
+            QTest::qWait(100);
+            press("makerAll");
+            press("shapeAll");
+            press("trussCurrent");
             QTRY_VERIFY(!list->isVisible());
         }
         window->setProperty("drawTruss", "asd-sz290");

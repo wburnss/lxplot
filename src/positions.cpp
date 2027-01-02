@@ -138,6 +138,7 @@ QList<Plan::Position> Plan::positions() const {
 
     QHash<QString, QList<const Pipe *>> trussAt; // a position's truss, for its joints
     QHash<QString, QList<const Pipe *>> pipesAt; // all its pipes, for how low and high it reaches
+    QSet<QString> bars; // the hanging bars counted, by their group
     for (const Pipe &p : m_pipes) {
         if (!isVisible(p))
             continue;
@@ -149,6 +150,16 @@ QList<Plan::Position> Plan::positions() const {
             Span &s = spans[at.name];
             s.lo = std::min({s.lo, p.height, p.height + p.rise});
             s.hi = std::max({s.hi, p.height, p.height + p.rise});
+        }
+        // A hanging bar: one thing, not its tubes. Its maker gives no weight.
+        if (const HangingBar *bar = HangingBar::find(p.bar); bar && !p.group.isEmpty()) {
+            if (!bars.contains(p.group)) {
+                bars.insert(p.group);
+                add(at.structure, bar->module > 0 ? tr("%1 H bar · head + %2 × %3 m").arg(bar->maker).arg(qRound(p.barLength / bar->module))
+                                                        .arg(QLocale().toString(bar->module / 1000.0, 'g', 4))
+                                                  : tr("%1 T bar · %2 m").arg(bar->maker, QLocale().toString(p.barLength / 1000.0, 'g', 4)), -1);
+            }
+            continue;
         }
         if (const StandBase *base = p.isStand() ? StandBase::find(p.base) : nullptr) {
             add(at.structure, tr("Stand, %1 base").arg(base->name), base->weight);

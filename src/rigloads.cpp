@@ -226,6 +226,24 @@ const QList<Plan::StructureLoad> &Plan::structureLoads() const {
         if (!p.isStand() && isVisible(p))
             structures[heads.value(p.uuid, i)].append(i);
     }
+    // A hanging bar weighs on what it is clamped on: one structure with it,
+    // going by the other's name.
+    QHash<int, int> clampedOn; // a stem's index -> what holds it
+    for (int i = 0; i < m_pipes.size(); ++i)
+        if (const Pipe &p = m_pipes[i]; !p.bar.isEmpty() && isVisible(p))
+            if (const int host = barHost(p); host >= 0)
+                clampedOn.insert(i, host);
+    for (auto it = clampedOn.cbegin(); it != clampedOn.cend(); ++it) {
+        const auto holding = [&](int pipe) {
+            for (auto s = structures.cbegin(); s != structures.cend(); ++s)
+                if (s.value().contains(pipe))
+                    return s.key();
+            return -1;
+        };
+        const int bar = holding(it.key()), host = holding(it.value());
+        if (bar >= 0 && host >= 0 && bar != host)
+            structures[host] += structures.take(bar);
+    }
     for (auto it = structures.cbegin(); it != structures.cend(); ++it) {
         QSet<QString> uuids;
         for (int i : it.value())
@@ -398,6 +416,33 @@ const QList<Plan::StructureLoad> &Plan::structureLoads() const {
                     }
                     break;
                 }
+        // A hanging bar weighs on the middle of what it is clamped on, as a
+        // fixture does whichever chord it is on: brought under it.
+        QHash<QString, QVector3D> under; // a bar's group -> how far
+        for (const Member &m : std::as_const(members)) {
+            const int held = clampedOn.value(int(m.pipe - m_pipes.constData()), -1);
+            if (held < 0 || under.contains(m.pipe->group))
+                continue;
+            double best = 1e18;
+            QVector3D by;
+            for (const Member &o : std::as_const(members)) {
+                double t = 0;
+                if (o.pipe != &m_pipes.at(held))
+                    continue;
+                if (const double d = distanceToSegment3d(m.a, o.a, o.b, &t); d < best) {
+                    best = d;
+                    by = o.a + (o.b - o.a) * float(t) - m.a;
+                }
+            }
+            by.setZ(0);
+            under.insert(m.pipe->group, by);
+        }
+        for (Member &m : members)
+            if (!m.pipe->bar.isEmpty()) {
+                m.a += under.value(m.pipe->group);
+                m.b += under.value(m.pipe->group);
+            }
+
         // Where an end meets another member along it (a run butted onto
         // another's side), that member gets a station there.
         for (int i = 0; i < members.size(); ++i)
@@ -431,6 +476,9 @@ const QList<Plan::StructureLoad> &Plan::structureLoads() const {
                 Member &m = members[i], &o = members[j];
                 if (m.pipe == o.pipe)
                     continue;
+                // A hanging bar is held by its clamps alone, tied below.
+                if (m.pipe->bar.isEmpty() != o.pipe->bar.isEmpty())
+                    continue;
                 if (bolted.contains(qMakePair(m.pipe, o.pipe)))
                     continue;
                 double s = 0, t = 0;
@@ -448,6 +496,30 @@ const QList<Plan::StructureLoad> &Plan::structureLoads() const {
                 if (apart >= kJoined)
                     ties.append({m.a + (m.b - m.a) * float(s), o.a + (o.b - o.a) * float(t)});
             }
+
+        for (Member &m : members) {
+            const int held = clampedOn.value(int(m.pipe - m_pipes.constData()), -1);
+            if (held < 0)
+                continue;
+            const QVector3D top = m.a.z() > m.b.z() ? m.a : m.b;
+            Member *on = nullptr;
+            double best = 1e18, at = 0;
+            for (Member &o : members) {
+                double t = 0;
+                if (o.pipe != &m_pipes.at(held))
+                    continue;
+                if (const double d = distanceToSegment3d(top, o.a, o.b, &t); d < best) {
+                    best = d;
+                    at = t;
+                    on = &o;
+                }
+            }
+            if (!on)
+                continue;
+            on->stations.append(at * on->length());
+            if (best >= kJoined)
+                ties.append({on->a + (on->b - on->a) * float(at), top});
+        }
 
         // The frame: nodes where members meet (within a joint's reach), along
         // each member at its loads and hoists and at least every half metre.
