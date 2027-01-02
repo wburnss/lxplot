@@ -5005,20 +5005,26 @@ QString Plan::itemAt(double x, double y, double tolerance) const {
     if (!best.isEmpty())
         return best;
     // A model is picked anywhere on it: its box is not drawn, only its shape.
-    // Over the pipes it stands under; the highest first where they overlap.
-    double bestTop = -1e12;
-    for (const Tape &t : m_tapes) {
-        if (!isVisible(t) || !t.isProp() || !t.onPlan())
-            continue;
-        const QPolygonF o = t.outline();
-        double d = o.containsPoint(p, Qt::OddEvenFill) ? 0 : std::numeric_limits<double>::max();
-        for (qsizetype k = 0; k < o.size() && d > 0; ++k)
-            d = std::min(d, distanceToSegment(p, o[k], o[(k + 1) % o.size()], nullptr));
-        if (d <= tolerance && t.base + t.tall > bestTop) {
-            bestTop = t.base + t.tall;
-            best = t.uuid;
+    // The highest first where they overlap.
+    const auto modelAt = [&](bool imported) {
+        QString found;
+        double top = -1e12;
+        for (const Tape &t : m_tapes) {
+            if (!isVisible(t) || !t.isProp() || !t.onPlan() || Props::isImported(t.propModel) != imported)
+                continue;
+            const QPolygonF o = t.outline();
+            double d = o.containsPoint(p, Qt::OddEvenFill) ? 0 : std::numeric_limits<double>::max();
+            for (qsizetype k = 0; k < o.size() && d > 0; ++k)
+                d = std::min(d, distanceToSegment(p, o[k], o[(k + 1) % o.size()], nullptr));
+            if (d <= tolerance && t.base + t.tall > top) {
+                top = t.base + t.tall;
+                found = t.uuid;
+            }
         }
-    }
+        return found;
+    };
+    // LXPlot's own (someone, a chair) are small: over the pipes they stand under.
+    best = modelAt(false);
     if (!best.isEmpty())
         return best;
     // Tapes lie over the pipes, so they come before them.
@@ -5057,6 +5063,11 @@ QString Plan::itemAt(double x, double y, double tolerance) const {
             best = pipe.uuid;
         }
     }
+    if (!best.isEmpty())
+        return best;
+    // An imported model can be as big as the whole rig (its corners in one
+    // file), mostly empty: what is drawn in its box comes before it.
+    best = modelAt(true);
     if (!best.isEmpty())
         return best;
     // Shapes lie under everything: picked on their outline, or inside a filled one.

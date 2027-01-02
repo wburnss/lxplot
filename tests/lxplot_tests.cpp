@@ -7521,6 +7521,49 @@ private slots:
         QVERIFY2(curved > straight * 1.5, qPrintable(QString("%1 vs %2").arg(curved).arg(straight)));
     }
 
+    void trussesPickedOverImportedModels() {
+        QTemporaryDir dir;
+        Library library(dir.path());
+        Plan plan(&library);
+        // The four corners of a rig in one file: a box over all of it, empty but there.
+        QFile obj(dir.path() + "/corners.obj");
+        QVERIFY(obj.open(QIODevice::WriteOnly));
+        int n = 0;
+        for (const QPoint &c : {QPoint(0, 0), QPoint(9500, 0), QPoint(0, 7500), QPoint(9500, 7500)}) {
+            for (const QPoint &k : {QPoint(0, 0), QPoint(500, 0), QPoint(0, 500)})
+                obj.write(QString("v %1 0 %2\n").arg(c.x() + k.x()).arg(c.y() + k.y()).toLatin1());
+            obj.write(QString("v %1 500 %2\n").arg(c.x()).arg(c.y()).toLatin1());
+            obj.write(QString("f %1 %2 %3\nf %1 %2 %4\nf %1 %3 %4\nf %2 %3 %4\n")
+                          .arg(n + 1).arg(n + 2).arg(n + 3).arg(n + 4).toLatin1());
+            n += 4;
+        }
+        obj.close();
+        const QString id = plan.importModel(obj.fileName(), 1);
+        QVERIFY(Props::isImported(id));
+        const QString corners = plan.addProp(id, 0, 0, 0);
+        QVERIFY(!corners.isEmpty());
+        QCOMPARE(plan.itemAt(0, 1000, 20), corners);
+
+        const QString truss = plan.addPipe(-4000, 1000, 4000, 1000, 6000, "Truss");
+        plan.select(truss);
+        plan.setSelected("truss", "asd-sc500");
+        const QString pipe = plan.addPipe(-4000, -1000, 4000, -1000, 6000);
+        // What crosses its box is picked, a truss anywhere across its width.
+        QCOMPARE(plan.itemAt(0, 1000, 20), truss);
+        QCOMPARE(plan.itemAt(500, 1200, 20), truss);
+        QCOMPARE(plan.itemAt(0, -1000, 20), pipe);
+        // The model still is, anywhere else on it, and not beyond.
+        QCOMPARE(plan.itemAt(0, 0, 20), corners);
+        QCOMPARE(plan.itemAt(0, 2000, 20), corners);
+        QVERIFY(plan.itemAt(0, 6000, 20).isEmpty());
+        // Hidden, a truss leaves it the click.
+        plan.select(truss);
+        const QString layer = plan.addLayer();
+        plan.setSelected("layer", layer);
+        plan.setLayerVisible(layer, false);
+        QCOMPARE(plan.itemAt(0, 1000, 20), corners);
+    }
+
     void propsStandAndTravel() {
         QTemporaryDir dir;
         Library library(dir.path());
