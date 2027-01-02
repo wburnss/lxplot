@@ -118,6 +118,10 @@ QJsonObject pipeToJson(const Pipe &p) {
         o.insert(QStringLiteral("rise"), p.rise);
     if (p.isStand())
         o.insert(QStringLiteral("base"), p.base);
+    if (!p.bar.isEmpty()) {
+        o.insert(QStringLiteral("bar"), p.bar);
+        o.insert(QStringLiteral("barLength"), p.barLength);
+    }
     if (p.kgPerMeter > 0 && p.truss.isEmpty())
         o.insert(QStringLiteral("kgPerMeter"), p.kgPerMeter);
     if (p.hangs)
@@ -339,6 +343,10 @@ Pipe pipeFromJson(const QJsonObject &o) {
     p.rise = o.value(QStringLiteral("rise")).toDouble();
     if (StandBase::find(o.value(QStringLiteral("base")).toString()))
         p.base = o.value(QStringLiteral("base")).toString();
+    if (HangingBar::find(o.value(QStringLiteral("bar")).toString())) {
+        p.bar = o.value(QStringLiteral("bar")).toString();
+        p.barLength = o.value(QStringLiteral("barLength")).toDouble();
+    }
     p.kgPerMeter = std::max(0.0, o.value(QStringLiteral("kgPerMeter")).toDouble());
     p.hangs = o.value(QStringLiteral("hangs")).toBool();
     if (TrussModel::find(o.value(QStringLiteral("truss")).toString())) {
@@ -2682,6 +2690,50 @@ void Plan::dropHiddenFromSelection() {
     }
 }
 
+QStringList Plan::hiddenItems() const {
+    QStringList list;
+    if (m_hidden.isEmpty())
+        return list;
+    const auto take = [&](const auto &items) {
+        for (const auto &item : items)
+            if (m_hidden.contains(item.uuid))
+                list.append(item.uuid);
+    };
+    take(m_fixtures);
+    take(m_pipes);
+    take(m_tapes);
+    list.sort();
+    return list;
+}
+
+bool Plan::hideSelection() {
+    QSet<QString> hide;
+    const auto take = [&](const auto &items) {
+        for (const auto &item : items)
+            if (m_selection.contains(item.uuid))
+                hide.insert(item.uuid);
+    };
+    take(m_fixtures);
+    take(m_pipes);
+    take(m_tapes);
+    if (hide.isEmpty())
+        return false;
+    checkpoint();
+    m_hidden.unite(hide);
+    m_selection.clear();
+    emit selectionChanged();
+    commit();
+    return true;
+}
+
+void Plan::showHidden() {
+    if (hiddenItems().isEmpty())
+        return;
+    checkpoint();
+    m_hidden.clear();
+    commit();
+}
+
 void Plan::setLayerVisible(const QString &uuid, bool visible) {
     for (Layer &l : m_layers)
         if (l.uuid == uuid && l.visible != visible) {
@@ -2938,6 +2990,7 @@ void Plan::ground() {
         if (const StandBase *base = p.isStand() ? StandBase::find(p.base) : nullptr)
             if (std::abs(p.height - base->thickness - floorAt(p.a)) < 1)
                 m_grounded.stands.insert(p.uuid, p.height);
+    groundRolling();
 }
 
 void Plan::settle() {
@@ -2967,6 +3020,7 @@ void Plan::settle() {
             if (f.pipe == p.uuid)
                 rehang(f, p);
     }
+    settleRolling();
 }
 
 void Plan::checkpoint() {
@@ -5005,20 +5059,26 @@ QString Plan::itemAt(double x, double y, double tolerance) const {
     if (!best.isEmpty())
         return best;
     // A model is picked anywhere on it: its box is not drawn, only its shape.
-    // Over the pipes it stands under; the highest first where they overlap.
-    double bestTop = -1e12;
-    for (const Tape &t : m_tapes) {
-        if (!isVisible(t) || !t.isProp() || !t.onPlan())
-            continue;
-        const QPolygonF o = t.outline();
-        double d = o.containsPoint(p, Qt::OddEvenFill) ? 0 : std::numeric_limits<double>::max();
-        for (qsizetype k = 0; k < o.size() && d > 0; ++k)
-            d = std::min(d, distanceToSegment(p, o[k], o[(k + 1) % o.size()], nullptr));
-        if (d <= tolerance && t.base + t.tall > bestTop) {
-            bestTop = t.base + t.tall;
-            best = t.uuid;
+    // The highest first where they overlap.
+    const auto modelAt = [&](bool imported) {
+        QString found;
+        double top = -1e12;
+        for (const Tape &t : m_tapes) {
+            if (!isVisible(t) || !t.isProp() || !t.onPlan() || Props::isImported(t.propModel) != imported)
+                continue;
+            const QPolygonF o = t.outline();
+            double d = o.containsPoint(p, Qt::OddEvenFill) ? 0 : std::numeric_limits<double>::max();
+            for (qsizetype k = 0; k < o.size() && d > 0; ++k)
+                d = std::min(d, distanceToSegment(p, o[k], o[(k + 1) % o.size()], nullptr));
+            if (d <= tolerance && t.base + t.tall > top) {
+                top = t.base + t.tall;
+                found = t.uuid;
+            }
         }
-    }
+        return found;
+    };
+    // LXPlot's own (someone, a chair) are small: over the pipes they stand under.
+    best = modelAt(false);
     if (!best.isEmpty())
         return best;
     // Tapes lie over the pipes, so they come before them.
@@ -5057,6 +5117,11 @@ QString Plan::itemAt(double x, double y, double tolerance) const {
             best = pipe.uuid;
         }
     }
+    if (!best.isEmpty())
+        return best;
+    // An imported model can be as big as the whole rig (its corners in one
+    // file), mostly empty: what is drawn in its box comes before it.
+    best = modelAt(true);
     if (!best.isEmpty())
         return best;
     // Shapes lie under everything: picked on their outline, or inside a filled one.
@@ -6366,6 +6431,10 @@ QJsonObject Plan::toJson() const {
                      o.insert(it.key(), it.value());
              return o.isEmpty() ? QJsonValue() : QJsonValue(o);
          }()},
+        {QStringLiteral("hidden"), [this] {
+             const QStringList l = hiddenItems();
+             return l.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(l));
+         }()},
         {QStringLiteral("sheetPages"), QJsonArray::fromStringList(m_sheetPages)},
         {QStringLiteral("sheetLabelUnits"), QStringLiteral("paper")},
         {QStringLiteral("freeScale"), m_freeScales.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList([this] {
@@ -6616,6 +6685,9 @@ bool Plan::fromJson(const QJsonObject &json, QString *error) {
         emit propModelsChanged();
     m_title = json.value(QStringLiteral("title")).toString();
     m_venue = json.value(QStringLiteral("venue")).toString();
+    m_hidden.clear();
+    for (const QJsonValue &v : json.value(QStringLiteral("hidden")).toArray())
+        m_hidden.insert(v.toString());
     m_dateShown = json.value(QStringLiteral("dateShown")).toBool(true); // plans from before show it
     m_contacts.clear();
     m_contactsShown = false;
@@ -6948,6 +7020,7 @@ void Plan::clear() {
     m_sheetOffsets.clear();
     m_portraitPages.clear();
     m_pageLooks.clear();
+    m_hidden.clear();
     m_legendRotations.clear();
     m_sheetNotes.clear();
     m_pageImages.clear();

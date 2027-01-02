@@ -105,3 +105,33 @@ struct TrussModel {
     static const QList<TrussModel> &catalogue();
     static const TrussModel *find(const QString &id);
 };
+
+// A bar clamped under a truss's chord or a pipe to hang fixtures lower, one
+// under the other: a stem with crossbars (a T), or a ladder on two clamps (an
+// H). Or the H's elements standing on a rolling base. Built of modules, so sold by length. Measures are down from the middle
+// of the tube it is clamped on, mm.
+struct HangingBar {
+    QString id;     // stable, saved in plans: "asd-bar-t"
+    QString maker;
+    QString series; // "T"
+    int stems = 1;
+    double width = 500;  // a T's crossbars, end to end; an H's stems, apart
+    double top = 40;     // where its stems start
+    double head = 40;    // what it has over the lengths it is sold in: its stems end at head + length
+    double firstRung = 440;
+    double pitch = 500;  // from a crossbar to the next; 0: one crossbar alone, at its foot (telescopic)
+    double maxKg = 100;  // what its maker lets it carry
+    double ratedTo = 0;  // up to this length, when its maker makes none longer
+    QList<double> lengths;
+    bool telescopic() const { return pitch <= 0; }
+    // On a base with castors instead of clamped: its elements stand on it, each
+    // with its crossbar near its top. `head` is then how high they start.
+    bool rolls = false;
+    double module = 0;   // when set, a ladder of as many of these as wanted, up to its longest length
+
+    QString label() const { return maker + QLatin1Char(' ') + series; }
+    // Its crossbars, down from the tube it hangs on, or up from the floor it rolls on.
+    QList<double> rungs(double length) const;
+    static const QList<HangingBar> &all();
+    static const HangingBar *find(const QString &id);
+};

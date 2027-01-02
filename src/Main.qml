@@ -338,6 +338,10 @@ ApplicationWindow {
     property real drawCorner: 90
     property int drawWays: 0
     readonly property bool assembling: tool === "pipe" && drawTruss !== ""
+    // A hanging bar (Plan::hangingBars) is picked with the trusses.
+    readonly property bool barring: assembling && plan.barLengths(drawTruss).length > 0
+    // One built of as many elements as wanted (an H's ladder): { module, most }.
+    readonly property var ladder: plan.hangingBars().find(b => b.id === drawTruss && b.module > 0) || null
     // Single-key shortcuts stay off while a field has the keyboard or a dialog is up.
     // Out of a text field (it commits as it loses the focus), so the keys work the plan again.
     function leaveFields() {
@@ -441,6 +445,12 @@ ApplicationWindow {
         onActivated: plan.paste((win.mode === 0 || win.mode === 4) && planArea.pointerInside ? planView.toPlan(planArea.pointerX, planArea.pointerY) : undefined)
     }
     Shortcut { sequence: "Ctrl+A"; enabled: !win.typing; onActivated: plan.selectAll() }
+    // On a Mac, Cmd+H.
+    Shortcut {
+        sequence: "Ctrl+H"; enabled: !win.typing
+        onActivated: if (!plan.hideSelection()) backend.say(qsTr("Select what to hide first"))
+    }
+    Shortcut { sequence: "Ctrl+Shift+H"; enabled: !win.typing; onActivated: plan.showHidden() }
     Shortcut { sequence: "Ctrl+G"; enabled: !win.typing; onActivated: plan.groupSelection() }
     Shortcut { sequence: "Ctrl+Shift+G"; enabled: !win.typing; onActivated: plan.ungroupSelection() }
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: plan.selectSameType() }
@@ -1006,6 +1016,8 @@ ApplicationWindow {
                                     let p = planView.toPlan(x, y)
                                     if (!free) p = planView.snapped(p.x, p.y, 50)
                                     const tolerance = free ? 0 : 30 * 1000 / planView.pxPerMeter
+                                    if (win.barring)
+                                        return plan.barSnap(p.x, p.y, win.drawTruss, win.drawAngle, tolerance)
                                     if (win.drawWays > 0)
                                         return plan.cornerSnap(p.x, p.y, win.drawTruss, win.drawCorner, win.drawWays, win.drawAngle, tolerance)
                                     return plan.trussSnap(p.x, p.y, win.drawTruss, win.drawLength, win.drawAngle, tolerance)
@@ -1013,7 +1025,7 @@ ApplicationWindow {
                                 function showSection(x, y, free) {
                                     if (!win.assembling || !pointerInside) { planView.pipePreview = false; return }
                                     const s = sectionAt(x, y, free)
-                                    planView.pipeTruss = win.drawTruss
+                                    planView.pipeTruss = win.barring ? "" : win.drawTruss
                                     planView.pipeFrom = Qt.point(s.x1, s.y1)
                                     planView.pipeTo = Qt.point(s.x2, s.y2)
                                     planView.pipeSnapped = s.snapped === true
@@ -1048,7 +1060,12 @@ ApplicationWindow {
                                     if (win.assembling) {
                                         const s = sectionAt(mouse.x, mouse.y, mouse.modifiers & Qt.ShiftModifier)
                                         if (s.x1 === undefined) return
-                                        if (win.drawWays > 0) {
+                                        if (win.barring) {
+                                            let p = planView.toPlan(mouse.x, mouse.y)
+                                            const free = mouse.modifiers & Qt.ShiftModifier
+                                            if (!free) p = planView.snapped(p.x, p.y, 50)
+                                            plan.addHangingBar(win.drawTruss, win.drawLength, p.x, p.y, win.drawAngle, free ? 0 : 30 * 1000 / planView.pxPerMeter)
+                                        } else if (win.drawWays > 0) {
                                             plan.addTrussCorner(s.x1, s.y1, s.x2, s.y2, win.drawTruss, s.corner, s.ways, s.height)
                                             // Then on with straight sections, off its legs.
                                             win.drawWays = 0
@@ -1417,6 +1434,14 @@ ApplicationWindow {
                                     onTriggered: plan.scaleLabel(plan.selection[0], plan.selectionInfo.shape, 0.8)
                                 }
                                 MenuSeparator {}
+                                MenuItem { objectName: "hideItem"; text: qsTr("Hide"); enabled: planMenu.any; onTriggered: plan.hideSelection() }
+                                MenuItem {
+                                    readonly property int hidden: plan.revision >= 0 ? plan.hiddenCount() : 0
+                                    visible: hidden > 0
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Show the %1 hidden things again").arg(hidden)
+                                    onTriggered: plan.showHidden()
+                                }
                                 MenuItem { text: qsTr("Delete"); enabled: planMenu.any; onTriggered: plan.deleteSelection() }
                             }
 
@@ -1453,7 +1478,13 @@ ApplicationWindow {
                                     id: toolHint
                                     anchors.centerIn: parent
                                     color: theme.accentForeground
-                                    text: win.assembling && win.drawWays > 0
+                                    text: win.ladder && win.ladder.rolls && win.tool === "pipe"
+                                          ? qsTr("Click where the stand goes, or on one to add elements · R turns it · Esc to stop")
+                                          : win.ladder && win.tool === "pipe"
+                                          ? qsTr("Click a truss or a pipe to hang it, a ladder or a rolling stand to add to it · Esc to stop")
+                                          : win.barring
+                                          ? qsTr("Click on a truss or a pipe to hang the bar · R turns it · Esc to stop")
+                                          : win.assembling && win.drawWays > 0
                                           ? qsTr("Click to put the corner down · it snaps onto an end and turns toward the pointer · R turns it · Esc to stop")
                                           : win.assembling
                                           ? qsTr("Click to lay a section · it snaps onto the ends of the same truss · R turns it · Shift without the magnet · Esc to stop")
@@ -2099,20 +2130,20 @@ ApplicationWindow {
                                     property string maker: ""
                                     property string shape: ""
                                     property bool open: false
-                                    readonly property var all: plan.trussModels()
+                                    readonly property var all: plan.trussModels().concat(plan.hangingBars())
                                     readonly property var makers: [...new Set(all.map(m => m.maker))].sort()
-                                    readonly property var shapes: ["tube", "ladder", "triangle", "square", "rectangle"]
+                                    readonly property var shapes: ["tube", "ladder", "triangle", "square", "rectangle", "bar"]
                                         .filter(k => all.some(m => m.shape === k && (!maker || m.maker === maker)))
                                     readonly property var shown: [{ id: "", label: qsTr("Pipe ø 48"), series: qsTr("Pipe ø 48"), maker: "", detail: "" }]
                                         .concat(all.filter(m => (!maker || m.maker === maker) && (!shape || m.shape === shape)))
                                     function shapeName(k) {
                                         return { tube: qsTr("Tube"), ladder: qsTr("Ladder"), triangle: qsTr("Triangular"),
-                                                 square: qsTr("Square"), rectangle: qsTr("Rectangular") }[k]
+                                                 square: qsTr("Square"), rectangle: qsTr("Rectangular"), bar: qsTr("Hanging bars") }[k]
                                     }
                                     function choose(id) {
                                         win.drawTruss = id
                                         win.drawWays = 0
-                                        const lengths = plan.trussLengths(win.drawTruss).map(l => l.length)
+                                        const lengths = plan.trussLengths(win.drawTruss).concat(plan.barLengths(win.drawTruss)).map(l => l.length)
                                         // The same length when the series has it, else 3 m, else its longest.
                                         if (lengths.indexOf(win.drawLength) < 0)
                                             win.drawLength = lengths.indexOf(3000) >= 0 ? 3000 : (lengths.length ? lengths[lengths.length - 1] : 0)
@@ -2301,16 +2332,25 @@ ApplicationWindow {
                                 }
                                 Label {
                                     visible: win.drawTruss !== ""
-                                    text: qsTr("Section")
+                                    text: win.ladder && win.ladder.rolls ? qsTr("HB elements of %1 m").arg(win.ladder.module / 1000) : win.ladder ? qsTr("Elements of %1 m, under its head").arg(win.ladder.module / 1000) : win.barring ? qsTr("Length") : qsTr("Section")
                                     font.pixelSize: 11
                                     color: win.muted
                                 }
+                                SpinBox {
+                                    objectName: "ladderElements"
+                                    visible: win.ladder !== null
+                                    Layout.fillWidth: true
+                                    from: win.ladder && win.ladder.rolls ? 0 : 1 // its base alone
+                                    to: win.ladder ? win.ladder.most : 1
+                                    value: win.ladder ? Math.round(win.drawLength / win.ladder.module) : 1
+                                    onValueModified: win.drawLength = value * win.ladder.module
+                                }
                                 Flow {
-                                    visible: win.drawTruss !== ""
+                                    visible: win.drawTruss !== "" && !win.ladder
                                     Layout.fillWidth: true
                                     spacing: 4
                                     Repeater {
-                                        model: plan.trussLengths(win.drawTruss)
+                                        model: plan.trussLengths(win.drawTruss).concat(plan.barLengths(win.drawTruss))
                                         Button {
                                             required property var modelData
                                             readonly property bool on: Math.abs(modelData.length - win.drawLength) < 1
@@ -4624,6 +4664,7 @@ ApplicationWindow {
                     { keys: "D", action: qsTr("Spread along the pipe") },
                     { keys: "T", action: qsTr("Select all of the same type") },
                     { keys: "Ctrl+A", action: qsTr("Select everything") },
+                    { keys: "Ctrl+H", action: qsTr("Hide the selection everywhere; Ctrl+Shift+H shows all that is hidden again") },
                     { keys: "N", action: qsTr("Number fixtures") },
                     { keys: "A", action: qsTr("Patch fixtures") },
                     { keys: "U", action: qsTr("Unpatch") },

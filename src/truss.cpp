@@ -733,3 +733,48 @@ QList<TrussModel::Bar> TrussModel::clipped(const QList<Bar> &bars, double x0, do
     }
     return out;
 }
+
+// From ASD's sheet (accessoiresdaccroche.pdf, page 4, read 2027-01-02). The T:
+// fixed modules 500 long (TCA with its clamp, then TF), each with a crossbar
+// 500 wide 100 from its lower end. The H: a head (HCA, 250 from the tube) then
+// U's (HB) a metre each, stems 800 apart, each crossbar 100 over its piece's
+// lower end. Measures the sheet does not write are read off its drawings; it
+// gives no weights.
+const QList<HangingBar> &HangingBar::all() {
+    static const QList<HangingBar> list{
+        {QStringLiteral("asd-bar-t"), QStringLiteral("ASD"), QStringLiteral("T"), 1, 500, 40, 40, 440, 500, 100, 0,
+         {1000, 1500, 2000, 2500, 3000}},
+        // Telescopic (page 5): one crossbar at its foot, its length to the
+        // crossbar's middle. ASD's goes from 1 to 1.5 m; longer ones are not
+        // in its sheet, nor is what they carry.
+        {QStringLiteral("asd-bar-tt"), QStringLiteral("ASD"), QStringLiteral("T"), 1, 500, 40, 0, 0, 0, 100, 1500,
+         {1000, 1500, 2000, 2500, 3000}},
+        {QStringLiteral("asd-bar-h"), QStringLiteral("ASD"), QStringLiteral("H"), 2, 800, 40, 250, 150, 1000, 600, 0,
+         {1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000}, false, 1000},
+        // SUHB, SUHBN in black (accessoiresdivers.pdf, page 4, read 2027-01-02):
+        // an aluminium base on four braked castors ø 100, for HB elements (not
+        // supplied), standing upside down: two in its picture, four at most
+        // (the user's own limit, not the sheet's).
+        // The sheet gives no other measure, load or weight: how high the
+        // elements start is judged from the picture, against their metre.
+        {QStringLiteral("asd-suhb"), QStringLiteral("ASD"), QStringLiteral("SUHBN"), 2, 800, 40, 335, 1235, 1000, 0, 0,
+         {0, 1000, 2000, 3000, 4000}, true, 1000},
+    };
+    return list;
+}
+
+const HangingBar *HangingBar::find(const QString &id) {
+    for (const HangingBar &b : all())
+        if (b.id == id)
+            return &b;
+    return nullptr;
+}
+
+QList<double> HangingBar::rungs(double length) const {
+    if (telescopic())
+        return {head + length};
+    QList<double> out;
+    for (double z = firstRung; z < head + length; z += pitch)
+        out.append(z);
+    return out;
+}

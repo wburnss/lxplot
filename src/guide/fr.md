@@ -27,6 +27,8 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 
 - **P** dessine une perche : un clic à chaque bout. Avec une série de truss choisie dans le panneau sous le plan, chaque clic pose une longueur, accrochée au bout de la précédente ; le panneau propose aussi les angles de la série. **R** tourne une longueur libre, **Échap** arrête.
 - Une perche devient un truss quand tu choisis sa série dans l'inspecteur. L'inspecteur indique alors les longueurs à prévoir, leur poids et les kits de jonction.
+- **Barres d'accroche** (outil Structure, ASD, Barres d'accroche) : une barre T (1 à 3 m, une traverse tous les 50 cm), une barre T télescopique (une seule traverse, de 1 à 3 m par pas de 50 cm ; celle d'ASD s'arrête à 1,5 m) ou une barre H, une échelle de 80 cm de large faite d'une tête et d'autant d'éléments de 1 m que tu en demandes (10 au plus), accrochée sous le pont ou la perche cliqués. Reclique sur une échelle avec la barre H pour ajouter autant d'éléments dessous. Pose les projecteurs sur ses traverses depuis la face, le côté ou la 3D, où elles se voient l'une sous l'autre. Son poids et le leur vont sur ce qui la porte. Elle ne suit pas quand on déplace ce qui la porte : sélectionne les deux. ASD autorise 100 kg sur une T et 600 sur une H ; LXPlot ne le vérifie pas, et ASD ne donne pas leur poids : les charges comptent du tube alu ø 48.
+- **Support roulant** (avec les barres d'accroche, SUHB / SUHBN) : le support à roulettes d'ASD, seul ou avec un à quatre éléments HB, posé d'un clic au sol ou sur la scène ; R le tourne. Il suit la hauteur de la scène sous lui. Clique dessus avec la barre H, ou de nouveau avec le support, pour y monter des éléments (quatre en tout). Pose les projecteurs sur ses traverses depuis la face, le côté ou la 3D. La fiche ASD ne donne ni charge, ni poids, ni cotes : la base est estimée d'après la photo.
 - **Pieds** (Draw, Stand) : un tube sur une embase ronde, posé d'un clic. Un projecteur posé dessus tient debout à son sommet.
 - **S** dessine des formes : rectangles, ellipses, lignes, flèches, boîtes (praticables et décors, avec une hauteur) et pendrillons. Une boîte cochée **Stage** est un plateau : ce qu'on pose au-dessus se tient dessus.
 - **M** pose un mètre ruban.
@@ -57,6 +59,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 
 - **Les calques** (le panneau près du plan) classent projecteurs, perches et formes. Ce qui est nouveau va dans le calque courant.
 - Un calque masqué disparaît du plan, de la 3D et du PDF : on peut ainsi imprimer chaque calque seul. **Alt+clic** sur l'œil d'un calque l'affiche seul ; à nouveau, les affiche tous.
+- **Ctrl+H** (Cmd+H sur Mac) masque la sélection seule, quel que soit son calque : plus de plan, de 3D ni de PDF, et son poids sort des charges, comme pour un calque masqué. **Ctrl+Maj+H**, ou le bouton au-dessus des calques, réaffiche tout.
 - **Les groupes de calques** affichent ou masquent plusieurs calques d'un coup : **Grouper** au-dessus de la liste, ou **Grouper avec d'autres calques…** dans le menu d'un calque, puis coche les calques. L'œil du groupe les masque tous ; réaffiché, chaque calque est comme avant. Un clic sur le groupe le replie, **Alt+clic** sur son œil l'affiche seul.
 - Un projecteur, une perche, une forme ou un calque peut avoir une **couleur** : sur le plan et le PDF, le projecteur est cerné de cette couleur et rempli d'une teinte plus claire ; en 3D, son corps et son faisceau la prennent.
 
@@ -136,6 +139,7 @@ Ce guide fait le tour de l'application. La touche **?** liste tous les raccourci
 | Espace | Accrocher le type choisi sous le pointeur |
 | P · S · M · H | Perche ou truss · formes · mètre · moteur |
 | Ctrl+G · Ctrl+Maj+G | Grouper · retirer un niveau |
+| Ctrl+H · Ctrl+Maj+H | Masquer la sélection · réafficher tout ce qui est masqué |
 | Alt+G · Alt+Maj+G | Entrer dans un groupe, suivant · remonter |
 | Alt+clic | Un élément hors de son groupe ; sur l'œil d'un calque, ce calque seul |
 | R | Tourner dans la vue sous le pointeur |

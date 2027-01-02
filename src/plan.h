@@ -43,6 +43,8 @@ struct StandBase {
     static const QList<StandBase> &all();
 };
 
+struct HangingBar;
+
 struct Pipe {
     QString uuid;
     QString name;
@@ -78,6 +80,10 @@ struct Pipe {
     // A floor stand: a tube standing on this round base (a StandBase id), a
     // and b together, `rise` its tube; fixtures stand on its top.
     QString base;
+    // A piece of a hanging bar (a HangingBar id) `barLength` mm long: its
+    // stems and crossbars are pipes, in a group of their own.
+    QString bar;
+    double barLength = 0;
     // How high a stand's top can be set above what its base stands on, mm.
     static constexpr double kStandLowest = 1250, kStandHighest = 2500;
 
@@ -599,9 +605,9 @@ public:
     Q_INVOKABLE void moveLayerGroup(const QString &group, int by);
     // Whether a fixture's layer is shown.
     // While a sheet page is drawn, also not hidden on that page (Plan::PageScope).
-    bool isVisible(const Fixture &f) const { return layerVisible(f.layer) && !hiddenOnPage(f.uuid, f.layer); }
-    bool isVisible(const Pipe &p) const { return layerVisible(p.layer) && !hiddenOnPage(p.uuid, p.layer); }
-    bool isVisible(const Tape &t) const { return layerVisible(t.layer) && !hiddenOnPage(t.uuid, t.layer); }
+    bool isVisible(const Fixture &f) const { return layerVisible(f.layer) && !m_hidden.contains(f.uuid) && !hiddenOnPage(f.uuid, f.layer); }
+    bool isVisible(const Pipe &p) const { return layerVisible(p.layer) && !m_hidden.contains(p.uuid) && !hiddenOnPage(p.uuid, p.layer); }
+    bool isVisible(const Tape &t) const { return layerVisible(t.layer) && !m_hidden.contains(t.uuid) && !hiddenOnPage(t.uuid, t.layer); }
     bool layerVisible(const QString &uuid) const;
     // The fixture's own color, or else its layer's; empty when neither has one.
     QString colorOf(const Fixture &f) const;
@@ -1052,6 +1058,18 @@ public:
     // A floor stand at (x, y): an ASD EX 50 tube on a round base, its top
     // `top` mm up (1.25 to 2.5 m); what is put on it stands on its top.
     Q_INVOKABLE QString addStand(double x, double y, double top = 2000);
+    // The hanging bars, as `trussModels` gives trusses, and the lengths of one.
+    Q_INVOKABLE QVariantList hangingBars() const;
+    Q_INVOKABLE QVariantList barLengths(const QString &id) const;
+    // Where a hanging bar put down at (x, y) goes: along the lower chord or
+    // the pipe nearest within `tolerance`, else free, 6 m up, turned `angle`.
+    // Over a chord a T's crossbars are `angle` degrees from it; an H, on its two clamps, along it.
+    // { x1, y1, x2, y2, height (of the tube it is clamped on), pipe, snapped }.
+    Q_INVOKABLE QVariantMap barSnap(double x, double y, const QString &id, double angle, double tolerance) const;
+    Q_INVOKABLE QString addHangingBar(const QString &id, double length, double x, double y, double angle = 0, double tolerance = 300);
+    // Put down on a ladder of the same kind, it goes on under it instead.
+    // The same pointed at in an elevation; empty when it points at nothing to hang it on.
+    Q_INVOKABLE QString addHangingBarInView(const QString &view, const QString &id, double length, double u, double v, double tolerance);
     // With `anyChord`, on whichever chord of a truss is nearest (Alt), not only its lowest.
     Q_INVOKABLE QString addFixture(const QString &type, const QString &mode, double x, double y, bool anyChord = false);
     Q_INVOKABLE QString addTape(double x1, double y1, double x2, double y2);
@@ -1218,6 +1236,11 @@ public:
     Q_INVOKABLE void selectFixturesIn(double x1, double y1, double x2, double y2, bool additive = false);
     Q_INVOKABLE void selectFixtures(const QStringList &uuids, bool additive = false);
     Q_INVOKABLE void selectAll();
+    // The selection left off every view and page, as a hidden layer is, until
+    // shown again; false when nothing in it can be (hoists go with their pipe).
+    Q_INVOKABLE bool hideSelection();
+    Q_INVOKABLE void showHidden();
+    Q_INVOKABLE int hiddenCount() const { return int(hiddenItems().size()); }
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void selectSameType();
 
@@ -1525,6 +1548,24 @@ public:
         double alongAt(double z) const { return b.z() == a.z() ? 0 : std::clamp((z - a.z()) / (b.z() - a.z()), 0.0, 1.0); }
     };
     static QList<Chord> chordsOf(const Pipe &p);
+    // A hanging bar along `chord`, its middle nearest `t` along it, and laid down (bars.cpp).
+    static QVariantMap barOn(const Chord &chord, double t, const HangingBar &bar, double angle, const QString &pipe);
+    QString layBar(const HangingBar &bar, double length, const QVariantMap &at);
+    // A ladder already there made longer by `length`, its pieces going on down.
+    QString extendBar(const HangingBar &bar, const QString &group, double length);
+    // A rolling stand made taller, elements put on its top; empty when it has all it takes.
+    QString raiseStand(const QString &group, double length);
+    // Each rolling stand's beam from stem to stem, by group, and how high the
+    // floor it rolls on is.
+    QHash<QString, const Pipe *> rollingBeams() const;
+    static double rollingFloor(const Pipe &beam);
+    // The rolling stands on the floor, as ground() and settle() do the others.
+    void groundRolling();
+    void settleRolling();
+    // The group of the rolling stand within `tolerance` of p, seen from above or in `view`.
+    QString rollingStandAt(const QPointF &p, double tolerance, const QString &view = QString()) const;
+    // The pipe a hanging bar's stem is clamped on: its index, or -1.
+    int barHost(const Pipe &stem) const;
     // Which each is, in words: "downstage, audience's left".
     QStringList chordLabels(const Pipe &p) const;
     // The one a fixture is on, or -1.
@@ -1683,6 +1724,7 @@ private:
     struct Grounded {
         QHash<QString, double> fixtures; // free standing fixtures on the floor, at what height
         QHash<QString, double> stands;   // stands with their base on the floor, at what height
+        QHash<QString, double> rolling; // by group, the floor under it
         bool valid = false;
     } m_grounded;
     void ground();
@@ -1723,6 +1765,9 @@ private:
     QHash<QString, double> m_blockWidths; // only those not 1
     QHash<QString, double> m_blockHeights; // paper mm, only those set
     QHash<QString, QPointF> m_sheetOffsets;
+    // What is hidden one by one, everywhere.
+    QSet<QString> m_hidden;
+    QStringList hiddenItems() const; // only those still there, sorted
     // Each drawing page's own name, line weights and what it hides; only those set.
     QHash<QString, PageLook> m_pageLooks;
     mutable const PageLook *m_page = nullptr;
