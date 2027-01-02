@@ -2990,6 +2990,7 @@ void Plan::ground() {
         if (const StandBase *base = p.isStand() ? StandBase::find(p.base) : nullptr)
             if (std::abs(p.height - base->thickness - floorAt(p.a)) < 1)
                 m_grounded.stands.insert(p.uuid, p.height);
+    groundRolling();
 }
 
 void Plan::settle() {
@@ -3019,6 +3020,7 @@ void Plan::settle() {
             if (f.pipe == p.uuid)
                 rehang(f, p);
     }
+    settleRolling();
 }
 
 void Plan::checkpoint() {

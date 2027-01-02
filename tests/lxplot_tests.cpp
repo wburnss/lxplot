@@ -7611,6 +7611,21 @@ private slots:
             plan.undo();
             QCOMPARE(plan.pipes().size(), had);
         }
+        // Telescopic: one crossbar, its middle as far down as it is long, its stem ending on it.
+        for (int l = 1000; l <= 3000; l += 500) {
+            const qsizetype had = plan.pipes().size();
+            QVERIFY(!plan.addHangingBar("asd-bar-tt", l, -1500, -250, 0, 300).isEmpty());
+            QCOMPARE(plan.pipes().size(), had + 2);
+            const Pipe &rung = plan.pipes()[had], &stem = plan.pipes()[had + 1];
+            QCOMPARE(qRound(rung.height), 6025 - l);
+            QCOMPARE(qRound(rung.trueLength()), 500);
+            QCOMPARE(qRound(stem.height + stem.rise), 6025 - l);
+            QCOMPARE(stem.barLength, double(l));
+            load = plan.structureLoads().first();
+            QCOMPARE(plan.structureLoads().size(), 1);
+            QVERIFY2(load.ok, qPrintable(load.error));
+            plan.undo();
+        }
         // A ladder made longer, from the front then from above: one bar still, one undo each.
         {
             const qsizetype had = plan.pipes().size();
@@ -7663,6 +7678,155 @@ private slots:
         QVERIFY(again.load(dir.path() + "/bars.lxplot"));
         QCOMPARE(again.pipes().last().bar, QString("asd-bar-t"));
         QCOMPARE(again.pipes().last().barLength, 1000.0);
+    }
+
+    void rollingStandStandsOnTheStage() {
+        Fixture_ f;
+        Plan &plan = f.plan;
+        const QString deck = plan.addShape("box", -3000, -1000, 3000, 3000);
+        plan.select(deck);
+        plan.setSelected("tall", 1300);
+        plan.setSelected("stage", true);
+        const qsizetype shapes = plan.tapes().size();
+        for (const auto &[x, y, floor] : {std::tuple{0.0, 1000.0, 1300}, std::tuple{0.0, -5000.0, 0}})
+            for (int n : {1, 2, 4}) {
+                QVERIFY(!plan.addHangingBar("asd-suhb", n * 1000, x, y, 90, 300).isEmpty());
+                QCOMPARE(plan.pipes().size(), n + 2 + 3); // crossbars, stems, its base's beams
+                QCOMPARE(plan.tapes().size(), shapes + 4); // castors
+                QCOMPARE(plan.selection().size(), n + 5 + 4);
+                for (int i = 0; i < n; ++i)
+                    QCOMPARE(qRound(plan.pipes()[i].height), floor + 1235 + 1000 * i);
+                const Pipe &stem = plan.pipes()[n];
+                QVERIFY(Plan::isTower(stem));
+                QCOMPARE(qRound(stem.height + stem.rise), floor + 335 + 1000 * n);
+                // Turned a quarter: its crossbars run up the stage.
+                QVERIFY(std::abs(plan.pipes()[0].a.x() - plan.pipes()[0].b.x()) < 1);
+                QCOMPARE(qRound(plan.pipes()[0].trueLength()), 800);
+                for (qsizetype i = shapes; i < plan.tapes().size(); ++i) {
+                    QCOMPARE(qRound(plan.tapes()[i].base), floor);
+                    QCOMPARE(plan.tapes()[i].group, stem.group);
+                    // Along its foot, here across the stage.
+                    const QRectF castor = plan.tapes()[i].outline().boundingRect();
+                    QCOMPARE(castor.size().toSize(), QSize(100, 40));
+                }
+                plan.undo();
+                QCOMPARE(plan.pipes().size(), 0);
+                QCOMPARE(plan.tapes().size(), shapes);
+            }
+        // Its base alone, then an H's elements put on it, from above and from the front: four in all.
+        for (const double angle : {0.0, 90.0}) {
+            QVERIFY(!plan.addHangingBar("asd-suhb", 0, 0, 1000, angle, 300).isEmpty());
+            QCOMPARE(plan.pipes().size(), 2 + 3);
+            QCOMPARE(plan.tapes().last().outline().boundingRect().size().toSize(), angle > 0 ? QSize(100, 40) : QSize(40, 100));
+            const QString group = plan.pipes()[0].group;
+            QVERIFY(!plan.addHangingBar("asd-bar-h", 1000, 0, 1000, 0, 300).isEmpty());
+            QCOMPARE(plan.pipes().size(), 1 + 2 + 3);
+            QVERIFY(!plan.addHangingBarInView("front", "asd-bar-h", 3000, 0, 1300 + 155, 60).isEmpty());
+            QCOMPARE(plan.pipes().size(), 4 + 2 + 3);
+            QCOMPARE(plan.tapes().size(), shapes + 4);
+            QCOMPARE(plan.selection().size(), 9 + 4);
+            QList<int> levels;
+            for (const Pipe &p : plan.pipes()) {
+                QCOMPARE(p.group, group);
+                QCOMPARE(p.bar, QString("asd-suhb"));
+                QCOMPARE(p.barLength, 4000.0);
+                if (Plan::isTower(p))
+                    QCOMPARE(qRound(p.height + p.rise), 1300 + 4335);
+                else if (p.height > 1300 + 200)
+                    levels.append(qRound(p.height) - 1300);
+            }
+            QCOMPARE(levels, (QList<int>{1235, 2235, 3235, 4235}));
+            // Full: nothing more on it.
+            QVERIFY(plan.addHangingBar("asd-suhb", 1000, 0, 1000, 0, 300).isEmpty());
+            QCOMPARE(plan.pipes().size(), 9);
+            for (int i = 0; i < 3; ++i)
+                plan.undo();
+            QCOMPARE(plan.pipes().size(), 0);
+        }
+        // Full, and under a truss: an H goes on the truss.
+        plan.addPipe(-2000, 1000, 2000, 1000, 6000);
+        plan.addHangingBar("asd-suhb", 4000, 0, 1000, 0, 300);
+        QCOMPARE(plan.pipes().size(), 1 + 9);
+        plan.addHangingBar("asd-bar-h", 1000, 0, 1000, 0, 300);
+        QCOMPARE(plan.pipes().last().bar, QString("asd-bar-h"));
+        for (int i = 0; i < 3; ++i)
+            plan.undo();
+        QCOMPARE(plan.pipes().size(), 0);
+        // From the front; a fixture on its upper crossbar; kept in the file, listed once.
+        QVERIFY(!plan.addHangingBarInView("front", "asd-suhb", 2000, 500, 900, 60).isEmpty());
+        QCOMPARE(qRound(plan.pipes()[0].a.x()), 100);
+        const QString upper = plan.pipes()[1].uuid;
+        plan.addFixtureInView("front", "Acme@Probe@1.gdtf", "", 500, 1300 + 2235 - 100, 200);
+        QCOMPARE(plan.fixtures().size(), 1);
+        QCOMPARE(plan.fixtures().first().pipe, upper);
+        int listed = 0;
+        for (const auto &at : plan.positions())
+            for (const auto &item : at.structure)
+                listed += item.count;
+        QCOMPARE(listed, 1);
+        QTemporaryDir dir;
+        QVERIFY(plan.save(dir.path() + "/stand.lxplot"));
+        Plan again(&f.library);
+        QVERIFY(again.load(dir.path() + "/stand.lxplot"));
+        QCOMPARE(again.pipes().first().bar, QString("asd-suhb"));
+        QCOMPARE(again.tapes().size(), shapes + 4);
+    }
+
+    void rollingStandFollowsTheStage() {
+        Fixture_ f;
+        Plan &plan = f.plan;
+        const QString deck = plan.addShape("box", -2000, -1000, 2000, 1000);
+        QVERIFY(!plan.addHangingBar("asd-suhb", 2000, 0, 0, 0, 300).isEmpty());
+        const QStringList stand = plan.selection();
+        plan.addFixtureInView("front", "Acme@Probe@1.gdtf", "", 0, 2235 - 100, 200);
+        QCOMPARE(plan.fixtures().size(), 1);
+        QCOMPARE(plan.fixtures().first().pipe, plan.pipes()[1].uuid);
+        const double hung = plan.fixtures().first().z;
+        // All of it at that height: crossbars, stems, base, castors, fixture.
+        const auto on = [&](double z) {
+            if (qRound(plan.pipes()[0].height - z) != 1235 || qRound(plan.pipes()[1].height - z) != 2235
+                || qRound(plan.fixtures().first().z - hung - z) != 0)
+                return false;
+            for (const Pipe &p : plan.pipes())
+                if (Plan::isTower(p) ? qRound(p.height + p.rise - z) != 2335 : p.height - z < 150)
+                    return false;
+            int castors = 0;
+            for (const Tape &t : plan.tapes())
+                castors += t.uuid != deck && std::abs(t.base - z) < 1;
+            return castors == 4;
+        };
+        QVERIFY(on(0));
+        // The box made a stage, then higher.
+        plan.select(deck);
+        plan.setSelected("tall", 1000);
+        plan.setSelected("stage", true);
+        QVERIFY(on(1000));
+        plan.setSelected("tall", 1300);
+        QVERIFY(on(1300));
+        // Moved off it, onto the floor; and back up.
+        plan.select(stand.first());
+        plan.beginMove();
+        plan.moveSelectionBy(5000, 0);
+        plan.endMove();
+        QVERIFY(on(0));
+        plan.nudgeSelection(-5000, 0);
+        QVERIFY(on(1300));
+        // Undone in one go.
+        plan.undo();
+        QVERIFY(on(0));
+        plan.undo();
+        QVERIFY(on(1300));
+        // A fixture on a stem goes with it, as high on it.
+        const auto stem = std::find_if(plan.pipes().cbegin(), plan.pipes().cend(), [](const Pipe &p) { return Plan::isTower(p); });
+        QVERIFY(stem != plan.pipes().cend());
+        const QString held = stem->uuid;
+        plan.addFixtureInView("front", "Acme@Probe@1.gdtf", "", stem->a.x(), 1300 + 1700, 60);
+        QCOMPARE(plan.fixtures().last().pipe, held);
+        const double at = plan.fixtures().last().z;
+        plan.select(deck);
+        plan.setSelected("tall", 1000);
+        QVERIFY(on(1000));
+        QCOMPARE(qRound(plan.fixtures().last().z), qRound(at - 300));
     }
 
     void trussesPickedOverImportedModels() {
@@ -9546,7 +9710,7 @@ private slots:
             QTest::qWait(100);
             press("makerASD");
             press("shapebar");
-            QTRY_COMPARE(list->property("count").toInt(), 1 + 2);
+            QTRY_COMPARE(list->property("count").toInt(), 1 + 4);
             QTest::qWait(100);
             if (!qEnvironmentVariableIsEmpty("LXPLOT_SHOTS"))
                 window->grabWindow().save(qEnvironmentVariable("LXPLOT_SHOTS") + "/bars.png");

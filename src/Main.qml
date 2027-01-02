@@ -1478,8 +1478,10 @@ ApplicationWindow {
                                     id: toolHint
                                     anchors.centerIn: parent
                                     color: theme.accentForeground
-                                    text: win.ladder && win.tool === "pipe"
-                                          ? qsTr("Click on a truss or a pipe to hang it, on a ladder to lengthen it · Esc to stop")
+                                    text: win.ladder && win.ladder.rolls && win.tool === "pipe"
+                                          ? qsTr("Click where the stand goes, or on one to add elements · R turns it · Esc to stop")
+                                          : win.ladder && win.tool === "pipe"
+                                          ? qsTr("Click a truss or a pipe to hang it, a ladder or a rolling stand to add to it · Esc to stop")
                                           : win.barring
                                           ? qsTr("Click on a truss or a pipe to hang the bar · R turns it · Esc to stop")
                                           : win.assembling && win.drawWays > 0
@@ -2330,7 +2332,7 @@ ApplicationWindow {
                                 }
                                 Label {
                                     visible: win.drawTruss !== ""
-                                    text: win.ladder ? qsTr("Elements of %1 m, under its head").arg(win.ladder.module / 1000) : win.barring ? qsTr("Length") : qsTr("Section")
+                                    text: win.ladder && win.ladder.rolls ? qsTr("HB elements of %1 m").arg(win.ladder.module / 1000) : win.ladder ? qsTr("Elements of %1 m, under its head").arg(win.ladder.module / 1000) : win.barring ? qsTr("Length") : qsTr("Section")
                                     font.pixelSize: 11
                                     color: win.muted
                                 }
@@ -2338,7 +2340,7 @@ ApplicationWindow {
                                     objectName: "ladderElements"
                                     visible: win.ladder !== null
                                     Layout.fillWidth: true
-                                    from: 1
+                                    from: win.ladder && win.ladder.rolls ? 0 : 1 // its base alone
                                     to: win.ladder ? win.ladder.most : 1
                                     value: win.ladder ? Math.round(win.drawLength / win.ladder.module) : 1
                                     onValueModified: win.drawLength = value * win.ladder.module

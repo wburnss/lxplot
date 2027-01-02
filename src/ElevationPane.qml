@@ -379,6 +379,7 @@ Item {
                                   : qsTr("%1 · %2 chord · Alt: the one behind").arg(pane.hanging.name).arg(pane.hanging.label))
                   : pane.heights ? (pane.started ? qsTr("Click its top · it holds on the section's lines · Shift off them · Esc to cancel")
                                                : qsTr("Click the volume's underside on the section · Esc to cancel"))
+                  : pane.piping && win.ladder && win.ladder.rolls ? qsTr("Click where the stand goes, or on one to add elements · R turns it · Esc to stop")
                   : pane.piping && win.barring ? qsTr("Click on a truss or a pipe to hang the bar on it")
                   : pane.piping ? (pane.started ? qsTr("Click where the pipe ends · level or upright, Shift for any slope · Esc to stop")
                                               : qsTr("Click where the pipe starts, at its height · Esc to stop"))

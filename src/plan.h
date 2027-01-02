@@ -1553,6 +1553,17 @@ public:
     QString layBar(const HangingBar &bar, double length, const QVariantMap &at);
     // A ladder already there made longer by `length`, its pieces going on down.
     QString extendBar(const HangingBar &bar, const QString &group, double length);
+    // A rolling stand made taller, elements put on its top; empty when it has all it takes.
+    QString raiseStand(const QString &group, double length);
+    // Each rolling stand's beam from stem to stem, by group, and how high the
+    // floor it rolls on is.
+    QHash<QString, const Pipe *> rollingBeams() const;
+    static double rollingFloor(const Pipe &beam);
+    // The rolling stands on the floor, as ground() and settle() do the others.
+    void groundRolling();
+    void settleRolling();
+    // The group of the rolling stand within `tolerance` of p, seen from above or in `view`.
+    QString rollingStandAt(const QPointF &p, double tolerance, const QString &view = QString()) const;
     // The pipe a hanging bar's stem is clamped on: its index, or -1.
     int barHost(const Pipe &stem) const;
     // Which each is, in words: "downstage, audience's left".
@@ -1713,6 +1724,7 @@ private:
     struct Grounded {
         QHash<QString, double> fixtures; // free standing fixtures on the floor, at what height
         QHash<QString, double> stands;   // stands with their base on the floor, at what height
+        QHash<QString, double> rolling; // by group, the floor under it
         bool valid = false;
     } m_grounded;
     void ground();

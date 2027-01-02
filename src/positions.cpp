@@ -155,9 +155,10 @@ QList<Plan::Position> Plan::positions() const {
         if (const HangingBar *bar = HangingBar::find(p.bar); bar && !p.group.isEmpty()) {
             if (!bars.contains(p.group)) {
                 bars.insert(p.group);
-                add(at.structure, bar->module > 0 ? tr("%1 H bar · head + %2 × %3 m").arg(bar->maker).arg(qRound(p.barLength / bar->module))
+                add(at.structure, bar->rolls ? tr("%1 SUHB / SUHBN · base + %2 × HB").arg(bar->maker).arg(qRound(p.barLength / bar->module))
+                                  : bar->module > 0 ? tr("%1 H bar · head + %2 × %3 m").arg(bar->maker).arg(qRound(p.barLength / bar->module))
                                                         .arg(QLocale().toString(bar->module / 1000.0, 'g', 4))
-                                                  : tr("%1 T bar · %2 m").arg(bar->maker, QLocale().toString(p.barLength / 1000.0, 'g', 4)), -1);
+                                                  : (bar->telescopic() ? tr("%1 telescopic T bar · %2 m") : tr("%1 T bar · %2 m")).arg(bar->maker, QLocale().toString(p.barLength / 1000.0, 'g', 4)), -1);
             }
             continue;
         }
